@@ -13,6 +13,7 @@ let currentPlayers = []
 let openingTile = null
 let roomPaused = false
 let reconnectTimeoutSeconds = 60
+let pendingGameMode = null
 
 const byId = id => document.getElementById(id)
 const showScreen = id => {
@@ -25,6 +26,16 @@ function register() {
   if (!username) return alert('Digite seu nome para continuar.')
   sessionStorage.setItem('skillArenaUsername', username)
   socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+}
+
+function openLogin() {
+  showScreen('login-screen')
+  byId('username').focus()
+}
+
+function startWithMode(mode) {
+  pendingGameMode = mode
+  openLogin()
 }
 
 function getStablePlayerCredentials(username) {
@@ -45,7 +56,13 @@ socket.on('connect', () => {
 
 socket.on('registered', data => {
   myId = data.id
-  showScreen('menu-screen')
+  if (pendingGameMode) {
+    const mode = pendingGameMode
+    pendingGameMode = null
+    createRoom(mode)
+  } else {
+    showScreen('menu-screen')
+  }
 })
 
 function createRoom(mode = 'x1') { socket.emit('createRoom', { mode }) }

@@ -9,17 +9,71 @@
 <body>
 
 <!-- TELAS -->
-<div id="login-screen" class="screen active">
+<main id="home-screen" class="screen active">
+  <header class="home-nav">
+    <a class="brand-lockup" href="#inicio" aria-label="Skill Arena, início">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <span>SKILL <strong>ARENA</strong></span>
+    </a>
+    <button class="home-nav-cta" type="button" onclick="openLogin()">Entrar <span aria-hidden="true">↗</span></button>
+  </header>
+
+  <section class="home-hero" aria-labelledby="home-title">
+    <div class="hero-copy">
+      <span class="eyebrow"><i></i> A MESA ESTÁ ABERTA</span>
+      <h1 id="home-title">Uma boa partida<br>começa <em>na mesa.</em></h1>
+      <p>Reúna os amigos, escolha seu formato e mostre quem manda no dominó.</p>
+      <div class="hero-actions">
+        <button class="home-primary" type="button" onclick="openLogin()">Encontrar uma partida <span aria-hidden="true">→</span></button>
+        <span class="hero-note"><span aria-hidden="true">♟</span> Entre com amigos ou conheça novos jogadores</span>
+      </div>
+    </div>
+    <div class="hero-art" aria-label="Peças de dominó sobre uma mesa verde">
+      <div class="art-glow"></div>
+      <div class="art-table-ring ring-one"></div><div class="art-table-ring ring-two"></div>
+      <div class="art-spark spark-one">✦</div><div class="art-spark spark-two">✧</div>
+      <div class="hero-domino domino-back"><span>2</span><i></i><span>5</span></div>
+      <div class="hero-domino domino-front"><span>6</span><i></i><span>4</span></div>
+      <div class="art-caption"><span>DESDE A PRIMEIRA PEÇA</span><strong>O jogo é seu.</strong></div>
+    </div>
+  </section>
+
+  <section class="home-modes" aria-labelledby="modes-title">
+    <div class="section-heading"><div><span class="eyebrow">ESCOLHA SUA MESA</span><h2 id="modes-title">Dois jeitos de jogar.</h2></div><span class="section-aside">A mesma paixão pelo jogo.</span></div>
+    <div class="mode-cards">
+      <article class="mode-card mode-x1">
+        <div class="mode-icon" aria-hidden="true"><span>6</span><i></i><span>3</span></div>
+        <div class="mode-copy"><span class="mode-label">CARA A CARA</span><h3>X1</h3><p>Duelo direto. Estratégia, leitura e cada peça conta.</p></div>
+        <button type="button" class="mode-link" onclick="startWithMode('x1')" aria-label="Jogar X1">Jogar X1 <span aria-hidden="true">↗</span></button>
+      </article>
+      <article class="mode-card mode-duo">
+        <div class="mode-icon duo-icon" aria-hidden="true"><span>4</span><i></i><span>4</span></div>
+        <div class="mode-copy"><span class="mode-label">PARCERIA EM JOGO</span><h3>Duplas <small>2 × 2</small></h3><p>Monte seu time, combine a estratégia e joguem juntos.</p></div>
+        <button type="button" class="mode-link" onclick="startWithMode('duplas')" aria-label="Jogar em duplas">Jogar em duplas <span aria-hidden="true">↗</span></button>
+      </article>
+    </div>
+  </section>
+
+  <section class="home-join" aria-label="Entrar em uma sala existente">
+    <div class="join-copy"><span class="join-icon" aria-hidden="true">⌁</span><div><strong>Já tem um convite?</strong><span>Use o código da sala para chegar direto à mesa.</span></div></div>
+    <button type="button" class="join-button" onclick="openLogin()">Entrar com código <span aria-hidden="true">→</span></button>
+  </section>
+  <footer class="home-footer"><span>SKILL ARENA <i>·</i> DOMINÓ</span><span>Feito para jogar junto.</span></footer>
+</main>
+
+<div id="login-screen" class="screen">
   <div class="card">
+    <button type="button" class="back-home" onclick="showScreen('home-screen')">← Voltar à home</button>
     <h1>🎲 Dominó</h1>
     <label for="username">Seu nome</label>
     <input id="username" autocomplete="nickname" maxlength="32" placeholder="Seu nome">
-    <button class="btn-green" onclick="register()">Entrar</button>
+    <button class="btn-green" onclick="register()">Continuar</button>
   </div>
 </div>
 
 <div id="menu-screen" class="screen">
   <div class="card">
+    <button type="button" class="back-home" onclick="showScreen('home-screen')">← Voltar à home</button>
     <h1>🎲 Dominó</h1>
     <p>Escolha o formato da partida</p>
     <button class="btn-green" onclick="createRoom('x1')">Criar sala · X1</button>

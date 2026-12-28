@@ -1,5 +1,6 @@
 const { Pool } = require('pg')
 const fs = require('fs')
+const path = require('path')
 require('dotenv').config()
 
 const pool = new Pool({
@@ -9,13 +10,14 @@ const pool = new Pool({
 
 async function init() {
   try {
-    const schema = fs.readFileSync('./database/schema.sql', 'utf8')
+    const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8')
     await pool.query(schema)
     console.log('✅ Banco de dados inicializado!')
-    process.exit(0)
   } catch (err) {
     console.error('❌ Erro:', err)
-    process.exit(1)
+    process.exitCode = 1
+  } finally {
+    await pool.end()
   }
 }
 

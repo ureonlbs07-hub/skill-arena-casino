@@ -20,7 +20,7 @@ class AdminService {
         )
       }
       
-      console.log(`✅ Setting atualizada: ${key} = ${value}`)
+      await db.query(`UPDATE settings SET updated_at = CURRENT_TIMESTAMP WHERE key = $1`, [key])
       return true
     } catch (error) {
       console.error('❌ Erro updateSetting:', error)
@@ -43,17 +43,12 @@ class AdminService {
         monetization_enabled: settings.monetization_enabled || 'false',
         entry_fee: settings.entry_fee || '10',
         prize: settings.prize || '17',
-        house_fee: settings.house_fee || '3',
+        house_fee: settings.house_fee || '15',
         ...settings
       }
     } catch (error) {
-      console.error('❌ Erro getAllSettings:', error)
-      return {
-        monetization_enabled: 'false',
-        entry_fee: '10',
-        prize: '17',
-        house_fee: '3'
-      }
+      console.error('Erro ao carregar configurações:', error)
+      throw error
     }
   }
 }

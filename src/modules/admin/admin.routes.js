@@ -1,83 +1,78 @@
 const express = require('express')
 const router = express.Router()
-const adminService = require('./admin.service')
+const crypto = require('crypto')
 const paymentService = require('../payment/payment.service')
+const adminService = require('./admin.service')
 const db = require('../../config/database')
+const { createSession, revokeSession, requireAdmin } = require('../../utils/adminAuth')
 
-// ============================================
-// 🔥 LOGIN
-// ============================================
 router.post('/login', (req, res) => {
-  const { password } = req.body
-  const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123'
-  
-  if (password === ADMIN_PASSWORD) {
-    const token = require('uuid').v4()
-    res.json({ success: true, token })
-  } else {
-    res.status(401).json({ success: false, error: 'Senha incorreta' })
+  const expected = process.env.ADMIN_PASSWORD
+  if (!expected) return res.status(503).json({ success: false, error: 'Configure ADMIN_PASSWORD no arquivo .env' })
+  const supplied = typeof req.body?.password === 'string' ? Buffer.from(req.body.password) : Buffer.alloc(0)
+  const configured = Buffer.from(expected)
+  if (supplied.length !== configured.length || !crypto.timingSafeEqual(supplied, configured)) {
+    return res.status(401).json({ success: false, error: 'Senha incorreta' })
   }
+  res.json({ success: true, token: createSession() })
 })
 
-// ============================================
-// 🔥 DADOS DO DASHBOARD
-// ============================================
-router.get('/data', async (req, res) => {
+router.post('/logout', requireAdmin, (req, res) => {
+  revokeSession(req.get('x-admin-token') || req.body.token)
+  res.json({ success: true })
+})
+
+router.get('/data', requireAdmin, async (req, res, next) => {
   try {
-    const houseBalance = await paymentService.getHouseBalance()
-    const transactions = await paymentService.getAllTransactions()
+    const [houseBalance, transactions, settings, rooms] = await Promise.all([
+      paymentService.getHouseBalance(),
+      paymentService.getAllTransactions(),
+      adminService.getAllSettings(),
+      db.query(`SELECT * FROM rooms WHERE ended = FALSE ORDER BY created_at DESC`)
+    ])
+    res.json({ houseBalance, rooms: rooms.rows, transactions, settings })
+  } catch (error) { next(error) }
+})
+
+router.get('/payments/pending', requireAdmin, async (req, res, next) => {
+  try { res.json({ transactions: await paymentService.getPendingPayments() }) } catch (error) { next(error) }
+})
+
+router.get('/settings', requireAdmin, async (req, res, next) => {
+  try {
     const settings = await adminService.getAllSettings()
-    const roomsResult = await db.query(`SELECT * FROM rooms WHERE ended = FALSE`)
-    
-    res.json({ 
-      houseBalance, 
-      rooms: roomsResult.rows, 
-      transactions, 
-      settings 
-    })
-  } catch (error) {
-    console.error('❌ Erro /api/admin/data:', error)
-    res.status(500).json({ success: false, error: error.message })
-  }
+    res.json({ settings, monetizationEnabled: settings.monetization_enabled === 'true' })
+  } catch (error) { next(error) }
 })
 
-// ============================================
-// 🔥 SETTINGS (GET)
-// ============================================
-router.get('/settings', async (req, res) => {
-  const settings = await adminService.getAllSettings()
-  res.json({
-    monetizationEnabled: settings.monetization_enabled === 'true',
-    entryFee: parseFloat(settings.entry_fee),
-    prize: parseFloat(settings.prize),
-    houseFee: parseFloat(settings.house_fee)
-  })
-})
-
-// ============================================
-// 🔥 SETTINGS (POST) - ✅ CORRIGIDO
-// ============================================
-router.post('/settings', async (req, res) => {
+router.post('/settings', requireAdmin, async (req, res, next) => {
   try {
-    const { token, monetizationEnabled } = req.body
-    
-    console.log('🔧 /api/admin/settings recebido:', { token, monetizationEnabled })
-    
-    // ✅ Apenas verifica se token foi enviado (sem validação complexa)
-    if (!token) {
-      return res.status(401).json({ success: false, error: 'Não autorizado' })
-    }
-    
-    // ✅ Atualizar setting no banco
-    await adminService.updateSetting('monetization_enabled', monetizationEnabled ? 'true' : 'false')
-    
-    console.log('✅ Monetização atualizada:', monetizationEnabled)
-    
-    res.json({ success: true, settings: { monetizationEnabled } })
-  } catch (error) {
-    console.error('❌ Erro /api/admin/settings:', error)
-    res.status(500).json({ success: false, error: error.message })
-  }
+    if (typeof req.body?.monetizationEnabled !== 'boolean') return res.status(400).json({ success: false, error: 'monetizationEnabled deve ser booleano' })
+    if (req.body.monetizationEnabled && !process.env.PIX_KEY) return res.status(400).json({ success: false, error: 'Configure PIX_KEY no arquivo .env antes de ativar as apostas.' })
+    await adminService.updateSetting('monetization_enabled', req.body.monetizationEnabled ? 'true' : 'false')
+    res.json({ success: true })
+  } catch (error) { next(error) }
+})
+
+router.post('/confirm-payment', requireAdmin, async (req, res, next) => {
+  try {
+    if (!req.body?.transactionId) return res.status(400).json({ success: false, error: 'transactionId obrigatório' })
+    const room = await paymentService.confirmPayment(req.body.transactionId)
+    const progress = await db.query(`SELECT COUNT(*) FILTER (WHERE paid)::int AS paid_count, COUNT(*)::int AS player_count FROM room_players WHERE room_code = $1`, [room.code])
+    const requiredPlayers = Number(room.max_players || 2)
+    const paidPlayers = Number(progress.rows[0]?.paid_count || 0)
+    const allPaid = paidPlayers === requiredPlayers && Number(progress.rows[0]?.player_count || 0) === requiredPlayers
+    res.json({ success: true, hostPaid: room.host_paid, guestPaid: room.guest_paid, paidPlayers, requiredPlayers, allPaid, bothPaid: allPaid })
+  } catch (error) { next(error) }
+})
+
+router.post('/cancel-payment', requireAdmin, async (req, res, next) => {
+  try {
+    if (!req.body?.transactionId) return res.status(400).json({ success: false, error: 'transactionId obrigatório' })
+    const payment = await paymentService.cancelPayment(req.body.transactionId)
+    if (global.io && payment.user_id) global.io.to(payment.user_id).emit('paymentCancelled', { roomId: payment.roomId })
+    res.json({ success: true })
+  } catch (error) { next(error) }
 })
 
 module.exports = router

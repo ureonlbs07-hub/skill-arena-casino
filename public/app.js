@@ -1,0 +1,774 @@
+const socket = io()
+let room = null
+let myId = null
+let isHost = false
+let myTurn = false
+let hand = []
+let deck = 14
+let paymentData = null
+let selectedTile = null
+let gameMode = 'x1'
+let myTeam = null
+let currentPlayers = []
+let openingTile = null
+let roomPaused = false
+let reconnectTimeoutSeconds = 60
+
+const byId = id => document.getElementById(id)
+const showScreen = id => {
+  document.querySelectorAll('.screen').forEach(screen => screen.classList.remove('active'))
+  byId(id)?.classList.add('active')
+}
+
+function register() {
+  const username = byId('username').value.trim()
+  if (!username) return alert('Digite seu nome para continuar.')
+  sessionStorage.setItem('skillArenaUsername', username)
+  socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+}
+
+function getStablePlayerCredentials(username) {
+  const key = `skillArenaPlayer:${username.trim().toLocaleLowerCase('pt-BR')}`
+  let credentials
+  try { credentials = JSON.parse(localStorage.getItem(key) || 'null') } catch (_) { credentials = null }
+  if (!credentials?.playerId || !credentials?.reconnectToken) {
+    credentials = { playerId: crypto.randomUUID(), reconnectToken: crypto.randomUUID() }
+    localStorage.setItem(key, JSON.stringify(credentials))
+  }
+  return credentials
+}
+
+socket.on('connect', () => {
+  const username = sessionStorage.getItem('skillArenaUsername')
+  if (username) socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+})
+
+socket.on('registered', data => {
+  myId = data.id
+  showScreen('menu-screen')
+})
+
+function createRoom(mode = 'x1') { socket.emit('createRoom', { mode }) }
+function joinByCode() {
+  const code = byId('roomCodeInput').value.trim().toUpperCase()
+  if (!code) return alert('Digite o código da sala.')
+  socket.emit('joinRoom', code)
+}
+
+socket.on('roomCreated', data => {
+  room = data.code
+  isHost = true
+  gameMode = data.mode || 'x1'
+  showRoomWaiting(`Sala ${gameMode === 'duplas' ? 'de duplas' : 'X1'} criada. Compartilhe o código e aguarde os jogadores.`)
+})
+
+socket.on('roomJoined', data => {
+  room = data.code
+  isHost = false
+  gameMode = data.mode || 'x1'
+  showRoomWaiting(`Você entrou na sala ${gameMode === 'duplas' ? 'de duplas' : 'X1'}. Aguarde os jogadores e a liberação da partida.`)
+})
+
+socket.on('playersChanged', data => {
+  if (data.roomId !== room) return
+  currentPlayers = data.players || []
+  const full = currentPlayers.length === data.maxPlayers
+  byId('waitMessage').textContent = full
+    ? 'A mesa está completa. Pronta para iniciar.'
+    : `Aguardando jogadores: ${currentPlayers.length}/${data.maxPlayers}.`
+})
+
+socket.on('roomList', rooms => {
+  const list = byId('rooms')
+  list.replaceChildren()
+  if (!rooms?.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'Nenhuma sala disponível'
+    list.append(empty)
+    return
+  }
+  rooms.forEach(item => {
+    const li = document.createElement('li')
+    const label = document.createElement('span')
+    const modeLabel = item.mode === 'duplas' ? 'Duplas' : 'X1'
+    label.textContent = `${item.code} · ${modeLabel} · ${item.players}/${item.maxPlayers} · ${item.bettingEnabled ? 'Entrada ativa' : 'Grátis'}`
+    const button = document.createElement('button')
+    button.className = 'btn-blue'
+    button.style.cssText = 'width:auto;padding:5px 10px'
+    button.textContent = 'Entrar'
+    button.onclick = () => socket.emit('joinRoom', item.code)
+    li.append(label, button)
+    list.append(li)
+  })
+})
+
+function showRoomWaiting(message) {
+  showScreen('wait-screen')
+  byId('waitMessage').textContent = message
+  byId('roomCode').textContent = room
+  byId('roomCodeLabel').classList.remove('hidden')
+  byId('buttonContainer').replaceChildren()
+}
+
+socket.on('opponentJoined', data => {
+  if (!room) room = data.roomId
+  if (isHost) byId('waitMessage').textContent = 'O outro jogador entrou. Aguardando a etapa de pagamento ou início.'
+})
+
+function renderPayment(data) {
+  room = data.roomId
+  paymentData = data
+  byId('paymentRoomCode').textContent = room
+  byId('paymentAmount').textContent = `Entrada da partida: ${Number(data.amount).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`
+  byId('paymentWarning').textContent = `Após pagar, aguarde a conferência do administrador. A partida só começa quando os ${data.maxPlayers || 2} pagamentos forem confirmados.`
+  byId('pixCode').textContent = data.pixCode || 'Código PIX indisponível. Avise o administrador.'
+  byId('copyPixButton').disabled = !data.pixCode
+  const qr = byId('pixQRCode')
+  if (data.pixQrCode) {
+    qr.src = data.pixQrCode
+    qr.classList.remove('hidden')
+  } else {
+    qr.removeAttribute('src')
+    qr.classList.add('hidden')
+  }
+  byId('paymentStatus').textContent = 'Após pagar, aguarde o administrador conferir seu PIX.'
+  byId('retryPaymentButton').classList.add('hidden')
+  byId('retryPaymentButton').disabled = false
+  showScreen('payment-screen')
+}
+
+socket.on('paymentRequired', renderPayment)
+
+async function copyPixCode() {
+  if (!paymentData?.pixCode) return
+  try {
+    await navigator.clipboard.writeText(paymentData.pixCode)
+    byId('paymentStatus').textContent = 'Código PIX copiado. Após pagar, aguarde a conferência do admin.'
+  } catch (_) {
+    byId('paymentStatus').textContent = 'Selecione e copie o código PIX acima.'
+  }
+}
+
+async function copyRoomCode() {
+  if (!room) return
+  const feedback = byId('payment-screen').classList.contains('active') ? byId('paymentStatus') : byId('waitMessage')
+  try {
+    await navigator.clipboard.writeText(room)
+    feedback.textContent = 'Código da sala copiado. Compartilhe com o outro jogador.'
+  } catch (_) {
+    feedback.textContent = `Compartilhe este código da sala: ${room}`
+  }
+}
+
+socket.on('paymentStatus', data => {
+  if (data.roomId !== room || !paymentData) return
+  const paid = Array.isArray(data.paidSeats)
+    ? data.paidSeats.includes(Number(paymentData.playerSeat))
+    : paymentData.playerType === 'host' ? data.hostPaid : data.guestPaid
+  byId('paymentStatus').textContent = paid
+    ? `Seu pagamento foi confirmado. Aguardando os demais jogadores (${data.paidPlayers ?? 1}/${data.requiredPlayers ?? 2}).`
+    : 'Aguardando o administrador conferir seu PIX.'
+})
+
+socket.on('paymentCancelled', data => {
+  if (data.roomId !== room || !paymentData) return
+  byId('paymentStatus').textContent = 'O pagamento foi cancelado pelo administrador. Você pode gerar um novo PIX.'
+  byId('retryPaymentButton').classList.remove('hidden')
+})
+
+function retryPayment() {
+  if (!room) return
+  byId('retryPaymentButton').disabled = true
+  socket.emit('retryPayment', room)
+}
+
+function offerStartButton(message) {
+  showScreen('wait-screen')
+  byId('waitMessage').textContent = message
+  byId('roomCode').textContent = room || ''
+  byId('roomCodeLabel').classList.toggle('hidden', !room)
+  const container = byId('buttonContainer')
+  container.replaceChildren()
+  if (!isHost) return
+  const button = document.createElement('button')
+  button.id = 'startBtn'
+  button.className = 'btn-green'
+  button.textContent = 'Iniciar partida'
+  button.onclick = () => {
+    button.disabled = true
+    button.textContent = 'Iniciando…'
+    socket.emit('startGame', room)
+  }
+  container.append(button)
+}
+
+socket.on('readyToStart', data => {
+  if (data.roomId !== room) return
+  offerStartButton(isHost ? 'A mesa está completa. Você pode iniciar.' : 'Sala pronta. Aguardando o anfitrião iniciar.')
+})
+
+socket.on('bothPaid', data => {
+  if (data.roomId !== room) return
+  offerStartButton(isHost ? 'Todos os pagamentos foram confirmados. Você pode iniciar.' : 'Todos os pagamentos foram confirmados. Aguardando o anfitrião iniciar.')
+})
+
+socket.on('gameStart', data => {
+  if (data.roomId) room = data.roomId
+  hand = data.hand || []
+  isHost = Boolean(data.isHost)
+  deck = data.deckCount ?? 14
+  selectedTile = null
+  gameMode = data.gameMode || 'x1'
+  myTeam = data.team
+  roomPaused = false
+  openingTile = data.openingTile || null
+  byId('modeTitle').textContent = gameMode === 'duplas' ? 'Duplas · 2×2' : 'X1'
+  currentPlayers = data.players || []
+  renderPlayerSeats(currentPlayers)
+  byId('buyDeckButton').classList.toggle('hidden', gameMode === 'duplas')
+  currentBoard = []
+  showScreen('game-screen')
+  byId('game-screen').classList.remove('game-finished')
+  renderBoard([])
+  renderHand()
+  animateHandDeal(0, hand.length)
+  setCount('deckCount', deck)
+  setCount('myCount', hand.length)
+  byId('placementControls').classList.add('hidden')
+  byId('gameResult').classList.add('hidden')
+})
+
+socket.on('update', data => {
+  if (data.board) renderBoard(data.board)
+  if (data.deckCount !== undefined) {
+    deck = data.deckCount
+    setCount('deckCount', deck)
+  }
+  if (data.myCount !== undefined) setCount('myCount', data.myCount)
+  if (data.oppCount !== undefined) setCount('oppCount', data.oppCount)
+  if (data.openingTile) openingTile = data.openingTile
+  if (data.players) {
+    currentPlayers = data.players
+    renderPlayerSeats(currentPlayers)
+  }
+  roomPaused = Boolean(data.paused)
+  myTurn = !roomPaused && data.turn === myId
+  const turnPlayer = (data.players || currentPlayers).find(player => player.id === data.turn)
+  byId('turn').textContent = roomPaused
+    ? `${(data.players || currentPlayers).find(player => player.id === data.disconnectedPlayerId)?.username || 'Um jogador'} desconectou · aguardando retorno (até ${reconnectTimeoutSeconds}s)`
+    : myTurn ? 'Sua vez' : `Vez de ${turnPlayer?.username || 'outro jogador'}`
+  byId('turn').classList.toggle('active', myTurn)
+  byId('handHint').textContent = myTurn
+    ? (!currentBoard.length && openingTile && data.openingPlayerId === myId ? `Comece com ${openingTile[0]} | ${openingTile[1]}` : 'Sua vez · toque numa peça para jogar')
+    : 'Aguarde sua vez para escolher uma peça'
+  if (myTurn) checkMoves(data.board || [])
+  else hideMoveControls()
+})
+
+socket.on('tilePlayed', data => {
+  if (data.hand) {
+    hand = data.hand
+    renderHand()
+    setCount('myCount', hand.length)
+  }
+  selectedTile = null
+  byId('placementControls').classList.add('hidden')
+})
+
+socket.on('tileBought', data => {
+  const oldLength = hand.length
+  hand = data.hand || hand
+  deck = data.deckCount ?? deck
+  renderHand()
+  animateHandDeal(oldLength, hand.length)
+  setCount('myCount', hand.length)
+  setCount('deckCount', deck)
+  checkMoves(data.board || [])
+})
+
+socket.on('error', data => {
+  alert(data?.message || 'Ocorreu um erro.')
+  const start = byId('startBtn')
+  if (start) {
+    start.disabled = false
+    start.textContent = 'Iniciar partida'
+  }
+})
+
+socket.on('opponentDisconnected', data => {
+  if (data?.timeoutSeconds) reconnectTimeoutSeconds = Math.ceil(data.timeoutSeconds)
+  if (byId('game-screen').classList.contains('active')) byId('turn').textContent = 'Um jogador desconectou. Aguardando retorno…'
+})
+
+socket.on('connectionRestored', data => {
+  if (data.roomId === room) {
+    reconnectTimeoutSeconds = 60
+    byId('turn').textContent = `${data.username || 'Jogador'} voltou. Retomando a partida…`
+  }
+})
+
+socket.on('gameInterrupted', data => {
+  if (room && data.roomId !== room) return
+  room = data.roomId
+  hand = []
+  myTurn = false
+  roomPaused = false
+  selectedTile = null
+  byId('game-screen').classList.add('game-finished')
+  byId('turn').textContent = 'Partida interrompida'
+  byId('turn').classList.remove('active')
+  hideMoveControls()
+  showScreen('game-screen')
+  byId('resultTitle').textContent = 'Partida interrompida'
+  byId('resultDetail').textContent = data.message || 'Um jogador não voltou a tempo. Ninguém venceu esta partida.'
+  byId('gameResult').classList.remove('hidden')
+})
+
+socket.on('gameOver', data => {
+  if (data.board && !sameBoard(data.board, currentBoard)) renderBoard(data.board)
+  room = null
+  hand = []
+  myTurn = false
+  selectedTile = null
+  byId('game-screen').classList.add('game-finished')
+  byId('turn').textContent = 'Partida encerrada'
+  byId('turn').classList.remove('active')
+  hideMoveControls()
+  pendingBoardAnimation.then(() => {
+    const winnerIsMe = gameMode === 'duplas' ? data.winnerTeam === myTeam : data.winnerId === myId
+    byId('resultTitle').textContent = data.draw ? 'Deu empate' : winnerIsMe ? (gameMode === 'duplas' ? 'Sua dupla venceu!' : 'Você venceu!') : (gameMode === 'duplas' ? 'A outra dupla venceu' : `${data.winnerName} venceu`)
+    byId('resultDetail').textContent = data.draw
+      ? 'O jogo travou com pontuações iguais nas mãos.'
+      : winnerIsMe ? (gameMode === 'duplas' ? 'A equipe venceu esta mão.' : 'Você baixou todas as suas pedras.') : 'A partida terminou. Confira a sequência final na mesa.'
+    byId('gameResult').classList.remove('hidden')
+  })
+})
+
+function renderPlayerSeats(players) {
+  const seats = byId('opponentSeats')
+  const single = byId('opponentCard')
+  if (!seats || !single) return
+  if (gameMode !== 'duplas') {
+    seats.classList.add('hidden')
+    single.classList.remove('hidden')
+    const opponent = players.find(player => player.id !== myId)
+    if (opponent) {
+      single.querySelector('.player-name').textContent = opponent.username
+      const count = single.querySelector('#oppCount')
+      if (count && opponent.count !== undefined) count.textContent = opponent.count
+    }
+    return
+  }
+  single.classList.add('hidden')
+  seats.classList.remove('hidden')
+  seats.replaceChildren()
+  players.filter(player => player.id !== myId).forEach(player => {
+    const card = document.createElement('div')
+    card.className = `seat-card${player.team === myTeam ? ' teammate' : ''}`
+    const name = document.createElement('strong')
+    name.textContent = player.team === myTeam ? `${player.username} · sua dupla` : player.username
+    const count = document.createElement('span')
+    count.textContent = `${player.count ?? 7} pedras`
+    card.append(name, count)
+    seats.append(card)
+  })
+}
+
+function returnToMenu() {
+  byId('gameResult').classList.add('hidden')
+  byId('game-screen').classList.remove('game-finished')
+  showScreen('menu-screen')
+}
+
+let currentBoard = []
+let pendingBoardAnimation = Promise.resolve()
+
+function setCount(id, value) {
+  const element = byId(id)
+  const next = String(value)
+  if (element.textContent === next) return
+  element.textContent = next
+  if (window.gsap && !prefersReducedMotion()) {
+    gsap.fromTo(element, { scale: 0.82 }, { scale: 1, duration: 0.22, ease: 'back.out(2)', clearProps: 'transform' })
+  }
+}
+
+function sameBoard(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length
+    && a.every((tile, index) => tile[0] === b[index]?.[0] && tile[1] === b[index]?.[1])
+}
+
+function renderHand() {
+  const root = byId('hand')
+  root.replaceChildren()
+  if (!hand.length) {
+    const empty = document.createElement('p')
+    empty.textContent = 'Sua mão está vazia'
+    root.append(empty)
+    return
+  }
+  hand.forEach((tile, index) => {
+    const element = createDomino(tile[0], tile[1], false)
+    element.classList.toggle('selected', index === selectedTile)
+    element.onclick = () => selectTile(index)
+    element.setAttribute('role', 'button')
+    element.tabIndex = myTurn ? 0 : -1
+    element.setAttribute('aria-label', `Peça ${tile[0]} e ${tile[1]}`)
+    element.onkeydown = event => {
+      if (myTurn && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault()
+        selectTile(index)
+      }
+    }
+    root.append(element)
+  })
+}
+
+function animateHandDeal(startIndex, endIndex) {
+  if (!window.gsap || prefersReducedMotion() || endIndex <= startIndex) return
+  const sourceRect = byId('buyDeckButton').getBoundingClientRect()
+  const sourceX = sourceRect.left + sourceRect.width / 2
+  const sourceY = sourceRect.top + sourceRect.height / 2
+  for (let index = startIndex; index < endIndex; index++) {
+    const target = byId('hand').children[index]
+    if (!target) continue
+    const rect = target.getBoundingClientRect()
+    const flying = target.cloneNode(true)
+    flying.classList.remove('selected')
+    flying.classList.add('flying-domino')
+    flying.setAttribute('aria-hidden', 'true')
+    flying.style.width = `${rect.width}px`
+    flying.style.height = `${rect.height}px`
+    flying.style.left = `${sourceX - rect.width / 2}px`
+    flying.style.top = `${sourceY - rect.height / 2}px`
+    document.body.append(flying)
+    target.style.visibility = 'hidden'
+    gsap.fromTo(flying,
+      { scale: 0.35, rotation: -18, transformOrigin: 'center center' },
+      {
+        x: rect.left - parseFloat(flying.style.left),
+        y: rect.top - parseFloat(flying.style.top),
+        scale: 1,
+        rotation: 0,
+        duration: 0.34,
+        delay: (index - startIndex) * 0.065,
+        ease: 'back.out(1.6)',
+        onComplete: () => { flying.remove(); target.style.visibility = '' }
+      })
+  }
+}
+
+function renderBoard(board) {
+  const previous = currentBoard
+  const previousRects = new Map()
+  byId('boardTiles').querySelectorAll('[data-board-index]').forEach(element => {
+    previousRects.set(Number(element.dataset.boardIndex), { rect: element.getBoundingClientRect(), angle: Number(element.dataset.angle || 0) })
+  })
+  const next = board || []
+  let addedIndex = -1
+  let addedSide = ''
+  if (next.length === previous.length + 1 && previous.length) {
+    const same = (a, b) => a[0] === b[0] && a[1] === b[1]
+    if (next.slice(1).every((tile, index) => same(tile, previous[index]))) {
+      addedIndex = 0
+      addedSide = 'left'
+    } else if (previous.every((tile, index) => same(tile, next[index]))) {
+      addedIndex = next.length - 1
+      addedSide = 'right'
+    }
+  } else if (next.length === 1 && previous.length === 0) {
+    addedIndex = 0
+    addedSide = 'center'
+  }
+  currentBoard = next.map(tile => tile.slice())
+  const root = byId('boardTiles')
+  root.replaceChildren()
+  const container = byId('boardContainer')
+  container.classList.toggle('has-tiles', currentBoard.length > 0)
+  byId('boardCaption').textContent = currentBoard.length
+    ? `${currentBoard.length} ${currentBoard.length === 1 ? 'peça na mesa' : 'peças na mesa'} · pontas ${getBoardEnds(currentBoard).left} e ${getBoardEnds(currentBoard).right}`
+    : 'Aguardando a primeira peça'
+  const layout = layoutDominoChain(currentBoard.length)
+  root.style.width = `${layout.width}px`
+  root.style.marginInline = 'auto'
+  root.style.height = `${layout.height}px`
+  root.style.setProperty('--board-domino-width', `${layout.tileWidth}px`)
+  root.style.setProperty('--board-domino-height', `${layout.tileHeight}px`)
+  const svgNS = 'http://www.w3.org/2000/svg'
+  const links = document.createElementNS(svgNS, 'svg')
+  links.classList.add('snake-path')
+  links.setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`)
+  links.setAttribute('width', layout.width)
+  links.setAttribute('height', layout.height)
+  links.setAttribute('aria-hidden', 'true')
+  layout.links.forEach(([x1, y1, x2, y2]) => {
+    const shadow = document.createElementNS(svgNS, 'line')
+    shadow.setAttribute('x1', x1); shadow.setAttribute('y1', y1)
+    shadow.setAttribute('x2', x2); shadow.setAttribute('y2', y2)
+    shadow.classList.add('snake-link-shadow')
+    const line = document.createElementNS(svgNS, 'line')
+    line.setAttribute('x1', x1); line.setAttribute('y1', y1)
+    line.setAttribute('x2', x2); line.setAttribute('y2', y2)
+    line.classList.add('snake-link')
+    links.append(shadow, line)
+  })
+  root.append(links)
+  currentBoard.forEach((tile, index) => {
+    const element = createDomino(tile[0], tile[1], true)
+    const point = layout.points[index]
+    element.dataset.boardIndex = index
+    element.dataset.angle = point.angle
+    element.style.setProperty('--target-angle', `${point.angle}deg`)
+    element.style.left = `${point.x - layout.tileWidth / 2}px`
+    element.style.top = `${point.y - layout.tileHeight / 2}px`
+    element.style.transform = `rotate(${point.angle}deg)`
+    if (index === addedIndex) {
+      element.classList.add('placed-tile', `placed-${addedSide}`)
+      element.setAttribute('aria-label', `Peça ${tile[0]} e ${tile[1]} colocada ${addedSide === 'center' ? 'no centro' : 'à ' + (addedSide === 'left' ? 'esquerda' : 'direita')}`)
+    } else element.setAttribute('aria-label', `Peça ${tile[0]} e ${tile[1]} na mesa`)
+    root.append(element)
+  })
+  if (addedIndex < 0) {
+    return
+  }
+  const newTile = root.querySelector('.placed-tile')
+  pendingBoardAnimation = new Promise(resolve => requestAnimationFrame(() => {
+    animateBoardRelayout(previousRects, addedSide)
+    const animation = newTile ? animatePlacedTile(newTile) : null
+    if (animation) animation.then(resolve)
+    else resolve()
+    newTile?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'center' })
+  }))
+}
+
+function animateBoardRelayout(previousRects, addedSide) {
+  if (!window.gsap || prefersReducedMotion() || !previousRects.size) return
+  byId('boardTiles').querySelectorAll('[data-board-index]').forEach(element => {
+    if (element.classList.contains('placed-tile')) return
+    const oldIndex = Number(element.dataset.boardIndex) - (addedSide === 'left' ? 1 : 0)
+    const old = previousRects.get(oldIndex)
+    if (!old) return
+    const oldRect = old.rect
+    const rect = element.getBoundingClientRect()
+    const x = oldRect.left - rect.left
+    const y = oldRect.top - rect.top
+    const angle = Number(element.dataset.angle || 0)
+    if (Math.abs(x) < 1 && Math.abs(y) < 1 && old.angle === angle) return
+    gsap.fromTo(element, { x, y, rotation: old.angle }, {
+      x: 0, y: 0, rotation: angle, duration: 0.28, ease: 'power2.out',
+      onComplete: () => { element.style.transform = `rotate(${angle}deg)`; gsap.set(element, { clearProps: 'x,y,rotation' }) }
+    })
+  })
+}
+
+function layoutDominoChain(count) {
+  const root = byId('boardTiles')
+  const width = Math.max(260, Math.min(680, root.parentElement.clientWidth - 24))
+  const tileWidth = width < 340 ? 44 : width < 420 ? 48 : width < 560 ? 52 : width < 720 ? 68 : 78
+  const tileHeight = Math.round(tileWidth * 0.52)
+  // Keep the stones visually connected like a real domino chain; the tiny
+  // gold/red joins still show the route without making the snake look loose.
+  const tileGap = width < 420 ? 1 : 2
+  const stride = tileWidth + tileGap
+  const points = []
+  if (!count) return { points, links: [], tileWidth, tileHeight, width, height: 0 }
+  // Lay the actual chain in a compact snake. Each vertical stone joins two
+  // horizontal runs at their open ends. Tiny gold joins keep every turn legible.
+  const edge = 8
+  const turnMargin = tileHeight + tileGap
+  const xStart = edge + tileWidth / 2 + turnMargin
+  const xEnd = width - edge - tileWidth / 2 - turnMargin
+  const columns = Math.max(2, Math.floor((xEnd - xStart) / stride) + 1)
+  const openingCount = Math.min(count, columns)
+  const openingWidth = Math.max(0, openingCount - 1) * stride
+  const firstX = count <= columns ? (width - openingWidth) / 2 : xStart
+  const yStart = tileWidth / 2 + 4
+  let index = 0
+  let row = 0
+  let direction = 1
+  let rowY = yStart
+  let nextRowX = xStart
+  while (index < count) {
+    const rowCount = Math.min(columns, count - index)
+    const rowStartX = row === 0 && count <= columns
+      ? firstX
+      : nextRowX
+    let lastX = rowStartX
+    for (let column = 0; column < rowCount; column++) {
+      const x = rowStartX + direction * column * stride
+      points.push({ x, y: rowY, angle: direction > 0 ? 0 : 180 })
+      lastX = x
+      index++
+    }
+    if (index < count) {
+      const turnX = lastX + direction * (tileWidth / 2 + tileHeight / 2 + tileGap)
+      const turnY = rowY + tileWidth / 2
+      points.push({
+        x: turnX,
+        y: turnY,
+        angle: 90
+      })
+      index++
+      nextRowX = turnX - direction * tileWidth / 2
+      rowY += tileWidth + tileHeight / 2 + tileGap
+    }
+    row++
+    direction *= -1
+  }
+  const links = []
+  for (let i = 0; i < points.length - 1; i++) {
+    const current = points[i]
+    const next = points[i + 1]
+    if (current.angle !== 90 && next.angle !== 90) {
+      const dx = Math.sign(next.x - current.x)
+      links.push([current.x + dx * tileWidth / 2, current.y, next.x - dx * tileWidth / 2, next.y])
+    } else if (next.angle === 90) {
+      const dx = Math.sign(next.x - current.x)
+      links.push([current.x + dx * tileWidth / 2, current.y, next.x, next.y - tileWidth / 2])
+    } else {
+      const towardTurn = Math.sign(current.x - next.x)
+      links.push([current.x, current.y + tileWidth / 2, next.x + towardTurn * tileWidth / 2, next.y])
+    }
+  }
+  const usedMaxY = Math.max(...points.map(point => point.y))
+  return { points, links, tileWidth, tileHeight, width, height: Math.max(180, usedMaxY + tileWidth / 2 + 12) }
+}
+
+function prefersReducedMotion() {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+function animatePlacedTile(target) {
+  const targetRect = target.getBoundingClientRect()
+  const source = selectedTile !== null ? byId('hand').children[selectedTile] : byId('opponentCard')
+  const sourceRect = source?.getBoundingClientRect()
+  if (!window.gsap || prefersReducedMotion() || !sourceRect) return
+
+  const flying = target.cloneNode(true)
+  flying.classList.remove('placed-tile', 'placed-left', 'placed-right', 'chain-reversed')
+  flying.classList.add('flying-domino')
+  flying.removeAttribute('aria-label')
+  flying.style.width = `${targetRect.width}px`
+  flying.style.height = `${targetRect.height}px`
+  flying.style.left = `${sourceRect.left + sourceRect.width / 2 - targetRect.width / 2}px`
+  flying.style.top = `${sourceRect.top + sourceRect.height / 2 - targetRect.height / 2}px`
+  document.body.append(flying)
+  target.style.visibility = 'hidden'
+
+  return new Promise(resolve => {
+    const timeline = gsap.timeline({ onComplete: () => {
+      flying.remove()
+      target.style.visibility = ''
+      target.classList.remove('placed-tile', 'placed-left', 'placed-right')
+      target.style.animation = 'tile-flash .18s steps(2,end)'
+      window.setTimeout(() => { target.style.animation = '' }, 190)
+      resolve()
+    } })
+    timeline.fromTo(flying,
+      { scale: 0.62, rotation: selectedTile !== null ? -14 : 14, transformOrigin: 'center center' },
+      {
+        x: targetRect.left - parseFloat(flying.style.left),
+        y: targetRect.top - parseFloat(flying.style.top),
+        scale: 1,
+        rotation: Number(target.dataset.angle || 0),
+        duration: 0.36,
+        ease: 'power2.out'
+      })
+    timeline.to(flying, { scale: 1.035, duration: 0.07, ease: 'power1.out' })
+    timeline.to(flying, { scale: 1, duration: 0.1, ease: 'power2.out' })
+  })
+}
+
+function createDomino(v1, v2, horizontal) {
+  const element = document.createElement('div')
+  element.className = `domino${horizontal ? ' mesa' : ''}`
+  element.dataset.v1 = v1
+  element.dataset.v2 = v2
+  const pips = '<div class="pip p1"></div><div class="pip p2"></div><div class="pip p3"></div><div class="pip p4"></div><div class="pip p5"></div><div class="pip p6"></div><div class="pip p7"></div><div class="pip p8"></div><div class="pip p9"></div>'
+  element.innerHTML = `<div class="domino-face top v${v1}">${pips}</div><div class="domino-face bottom v${v2}">${pips}</div>`
+  return element
+}
+
+function selectTile(index) {
+  if (!myTurn) return
+  const tile = hand[index]
+  if (!currentBoard.length && openingTile && (tile?.[0] !== openingTile[0] || tile?.[1] !== openingTile[1])) return
+  selectedTile = index
+  renderHand()
+  updatePlacementButtons()
+}
+
+function checkMoves(board) {
+  currentBoard = board || currentBoard
+  const hasMove = !currentBoard.length
+    ? (openingTile ? hand.some(tile => tile[0] === openingTile[0] && tile[1] === openingTile[1]) : hand.length > 0)
+    : hand.some(tile => {
+      const ends = getBoardEnds(currentBoard)
+      return tile.includes(ends.left) || tile.includes(ends.right)
+    })
+  const actions = byId('action-buttons')
+  const deckButton = byId('buyDeckButton')
+  if (!myTurn) return hideMoveControls()
+  if (hasMove) {
+    actions.classList.add('hidden')
+    deckButton.disabled = true
+    updatePlacementButtons()
+  } else {
+    byId('placementControls').classList.add('hidden')
+    deckButton.disabled = deck <= 0
+    if (deck > 0) actions.classList.add('hidden')
+    else {
+      actions.classList.remove('hidden')
+      byId('passBtn').classList.remove('hidden')
+    }
+  }
+}
+
+function updatePlacementButtons() {
+  const controls = byId('placementControls')
+  const tile = hand[selectedTile]
+  const ends = getBoardEnds(currentBoard)
+  const canLeft = Boolean(tile) && (!currentBoard.length || tile.includes(ends.left))
+  const canRight = Boolean(tile) && currentBoard.length > 0 && tile.includes(ends.right)
+  byId('placeCenter').classList.toggle('hidden', !tile || currentBoard.length > 0)
+  byId('placeLeft').classList.toggle('hidden', !canLeft || !currentBoard.length)
+  byId('placeRight').classList.toggle('hidden', !canRight)
+  byId('selectedTileLabel').textContent = tile ? `Peça selecionada: ${tile[0]} | ${tile[1]}` : 'Toque numa peça e escolha onde jogar'
+  controls.classList.toggle('hidden', !myTurn || !tile)
+}
+
+function playSelected(side) {
+  const tile = hand[selectedTile]
+  if (!tile || !myTurn) return
+  socket.emit('play', { code: room, tile, side })
+}
+
+function getBoardEnds(board) {
+  if (!board?.length) return { left: null, right: null }
+  return { left: Number(board[0][0]), right: Number(board[board.length - 1][1]) }
+}
+
+function hideMoveControls() {
+  byId('action-buttons').classList.add('hidden')
+  byId('placementControls').classList.add('hidden')
+  byId('buyDeckButton').disabled = true
+}
+
+function buyTile() {
+  if (!myTurn || !room) return
+  if (window.gsap && !prefersReducedMotion()) gsap.fromTo(byId('buyDeckButton'), { x: 0 }, { x: 3, yoyo: true, repeat: 5, duration: 0.045, clearProps: 'x' })
+  socket.emit('buyTile', { code: room })
+}
+function passTurn() { if (myTurn && room) socket.emit('passTurn', { code: room }) }
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && byId('login-screen').classList.contains('active')) register()
+})
+
+let boardResizeTimer
+window.addEventListener('resize', () => {
+  window.clearTimeout(boardResizeTimer)
+  boardResizeTimer = window.setTimeout(() => {
+    if (currentBoard.length) renderBoard(currentBoard)
+  }, 120)
+})

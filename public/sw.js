@@ -1,7 +1,10 @@
-const CACHE_NAME = 'skill-arena-v1'
+const CACHE_NAME = 'skill-arena-v3'
 const ASSETS = [
   '/',
   '/index.html',
+  '/styles.css',
+  '/app.js',
+  '/vendor/gsap.min.js',
   '/socket.io/socket.io.js'
 ]
 

@@ -206,8 +206,8 @@
     
     <div class="toggle-container">
       <div>
-        <h2>💰 Monetização</h2>
-        <p>Sistema de apostas via PIX</p>
+        <h2>💰 Apostas via PIX</h2>
+        <p>Com a chave ligada, cada jogador paga e o admin confere os pagamentos da sala.</p>
       </div>
       <div style="text-align:right;">
         <div class="toggle" id="monetizationToggle" onclick="toggleMonetization()"></div>
@@ -217,17 +217,17 @@
     
     <div class="stats-grid">
       <div class="stat-card">
-        <h3>🏦 Saldo da Casa</h3>
-        <div class="value" id="houseBalance">R$ 0,00</div>
-        <p style="color:#888;margin-top:5px;">R$ 3 de cada partida</p>
+        <h3>🚪 Salas abertas</h3>
+        <div class="value" id="openRooms">0</div>
+        <p style="color:#888;margin-top:5px;">Aguardando outro jogador</p>
       </div>
       <div class="stat-card">
-        <h3>🎮 Salas Ativas</h3>
+        <h3>🎮 Partidas em andamento</h3>
         <div class="value" id="activeRooms">0</div>
         <p style="color:#888;margin-top:5px;">Partidas em andamento</p>
       </div>
       <div class="stat-card">
-        <h3>📊 Transações</h3>
+        <h3>💸 Pagamentos registrados</h3>
         <div class="value" id="totalTransactions">0</div>
         <p style="color:#888;margin-top:5px;">Total processadas</p>
       </div>
@@ -285,6 +285,7 @@ function adminLogin() {
 }
 
 function adminLogout() {
+  if (adminToken) fetch('/api/admin/logout', { method: 'POST', headers: { 'x-admin-token': adminToken } }).catch(() => {})
   adminToken = null
   localStorage.removeItem('adminToken')
   showScreen('login-screen')
@@ -299,12 +300,19 @@ function showScreen(id) {
 
 function showMessage(elementId, message, type) {
   const el = document.getElementById(elementId)
+  el.replaceChildren()
   if (!message) {
-    el.innerHTML = ''
     return
   }
-  el.innerHTML = `<div class="message ${type}">${message}</div>`
-  setTimeout(() => { el.innerHTML = '' }, 5000)
+  const box = document.createElement('div')
+  box.className = `message ${type}`
+  box.textContent = message
+  el.append(box)
+  setTimeout(() => { if (el.contains(box)) el.replaceChildren() }, 5000)
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
 
 function loadAdminData() {
@@ -314,7 +322,7 @@ function loadAdminData() {
     else return showScreen('login-screen')
   }
   
-  fetch('/api/admin/data')
+  fetch('/api/admin/data', { headers: { 'x-admin-token': adminToken } })
   .then(res => {
     if (res.status === 401) {
       showMessage('dashboardMessage', 'Sessão expirada! Faça login novamente.', 'error')
@@ -326,9 +334,7 @@ function loadAdminData() {
   .then(data => {
     if (!data) return
     
-    document.getElementById('houseBalance').innerText = 
-      `R$ ${data.houseBalance.toFixed(2).replace('.', ',')}`
-    
+    document.getElementById('openRooms').innerText = data.rooms.filter(r => !r.started && !r.ended).length
     const activeRooms = data.rooms.filter(r => r.started).length
     document.getElementById('activeRooms').innerText = activeRooms
     document.getElementById('totalTransactions').innerText = data.transactions.length
@@ -339,11 +345,11 @@ function loadAdminData() {
     if (data.transactions.length === 0) {
       list.innerHTML = '<p style="text-align:center;color:#888;padding:20px;">Nenhuma transação registrada</p>'
     } else {
-      list.innerHTML = data.transactions.slice(-20).reverse().map(t => `
+      list.innerHTML = data.transactions.slice(0, 20).map(t => `
         <div class="transaction-item">
           <div style="display:flex;justify-content:space-between;">
-            <strong>Sala: ${t.room_code || t.room}</strong>
-            <span style="color:#28a745;">+R$ ${parseFloat(t.amount).toFixed(2)}</span>
+            <strong>Sala: ${escapeHtml(t.room_code || t.room || '—')} · ${escapeHtml(t.username || (t.player_type === 'host' ? 'Anfitrião' : 'Convidado'))}</strong>
+            <span style="color:${t.status === 'completed' ? '#28a745' : '#ffc107'};">${escapeHtml(t.status)} · R$ ${parseFloat(t.amount).toFixed(2)}</span>
           </div>
           <div style="color:#888;font-size:12px;margin-top:5px;">
             ${new Date(t.created_at || t.timestamp).toLocaleString('pt-BR')}
@@ -423,7 +429,7 @@ async function loadPendingPayments() {
   try {
     console.log('🔧 loadPendingPayments INICIADO')
     
-    const res = await fetch('/api/payment/pending')
+    const res = await fetch('/api/admin/payments/pending', { headers: { 'x-admin-token': adminToken } })
     console.log('📡 Status da resposta:', res.status)
     
     const data = await res.json()
@@ -473,7 +479,7 @@ async function loadPendingPayments() {
             return `
             <div class="payment-item">
               <div class="payment-info">
-                <strong>R$ ${amount.toFixed(2)}</strong>
+                <strong>R$ ${amount.toFixed(2)} · ${escapeHtml(t.username || 'Jogador')}</strong>
                 <span class="player-type ${t.player_type === 'host' ? 'host' : 'guest'}">${t.player_type === 'host' ? '👑 Host' : '👤 Convidado'}</span>
                 <span class="pending-badge" style="margin-left:8px;">PENDENTE</span>
               </div>
@@ -505,7 +511,7 @@ async function confirmPayment(transactionId) {
   try {
     const res = await fetch('/api/admin/confirm-payment', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
       body: JSON.stringify({ 
         transactionId,
         token: adminToken 
@@ -537,9 +543,9 @@ async function cancelPayment(transactionId) {
   }
   
   try {
-    const res = await fetch('/api/payment/cancel', {
+    const res = await fetch('/api/admin/cancel-payment', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
       body: JSON.stringify({ transactionId })
     })
     

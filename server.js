@@ -2,427 +2,397 @@ require('dotenv').config()
 
 const express = require('express')
 const http = require('http')
-const { Server } = require('socket.io')
-const cors = require('cors')
-const fs = require('fs')
 const path = require('path')
-const crypto = require('crypto')
-
+const { Server } = require('socket.io')
 const db = require('./src/config/database')
 const gameService = require('./src/modules/game/game.service')
 const paymentService = require('./src/modules/payment/payment.service')
-const adminService = require('./src/modules/admin/admin.service')
-const { generateDeck } = require('./src/utils/helpers')
-
-const paymentRoutes = require('./src/modules/payment/payment.routes')
 const adminRoutes = require('./src/modules/admin/admin.routes')
+const paymentRoutes = require('./src/modules/payment/payment.routes')
 const gameRoutes = require('./src/modules/game/game.routes')
+const { generateDeck } = require('./src/utils/helpers')
+const { canPlay, chooseOpeningTile, orientTileForSide, blockedOutcome } = require('./src/modules/game/game.rules')
 
 const app = express()
-app.use(cors())
 app.use(express.json())
-app.use(express.static('public'))
-
-const server = http.createServer(app)
-const io = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST'] },
-  pingTimeout: 60000,
-  pingInterval: 25000
-})
-
-let rooms = {}
-let users = {}
-let socketToRoom = {}
-let adminTokens = {}
-
-// ============================================
-// ✅ ROTAS DA API
-// ============================================
+app.use(express.static(path.join(__dirname, 'public')))
 app.use('/api/payment', paymentRoutes)
 app.use('/api/game', gameRoutes)
 app.use('/api/admin', adminRoutes)
+app.use((error, req, res, next) => {
+  console.error('Request error:', error)
+  res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Erro interno do servidor' })
+})
 
-// ✅ Rota para verificar status da sala
-app.get('/api/room/status/:code', async (req, res) => {
+const server = http.createServer(app)
+const io = new Server(server)
+global.io = io
+
+const rooms = new Map()
+const users = new Map()
+const socketToRoom = new Map()
+const playerSockets = new Map()
+const playerReconnectTokens = new Map()
+const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS || 60_000)
+
+function socketForPlayer(playerId) {
+  const socketId = playerSockets.get(playerId)
+  return socketId ? io.sockets.sockets.get(socketId) : null
+}
+
+function emitToPlayer(playerId, event, payload) {
+  socketForPlayer(playerId)?.emit(event, payload)
+}
+
+async function broadcastRoomList() {
   try {
-    const { code } = req.params
-    if (rooms[code]) {
-      return res.json({ hostPaid: rooms[code].hostPaid || false, guestPaid: rooms[code].guestPaid || false })
-    }
-    const result = await db.query(`SELECT host_paid, guest_paid FROM rooms WHERE code = $1`, [code])
-    if (result.rows.length === 0) return res.json({ hostPaid: false, guestPaid: false })
-    res.json({ hostPaid: result.rows[0].host_paid, guestPaid: result.rows[0].guest_paid })
-  } catch (error) {
-    console.error('Erro status sala:', error)
-    res.json({ hostPaid: false, guestPaid: false })
-  }
-})
+    const active = await gameService.getActiveRooms()
+    io.emit('roomList', active.map(room => ({ code: room.code, players: room.player_count, maxPlayers: room.max_players, mode: room.game_mode, bettingEnabled: room.betting_enabled })))
+  } catch (error) { console.error('Could not load room list:', error.message) }
+}
 
-// ✅ Rota para verificar se sala existe
-app.get('/api/room/:code', async (req, res) => {
-  const room = rooms[req.params.code]
-  if (!room) return res.json({ exists: false })
-  res.json({ exists: true, players: (room.host ? 1 : 0) + (room.guest ? 1 : 0), started: room.started })
-})
+function safeEmitError(socket, error, fallback) {
+  console.error(fallback, error)
+  socket.emit('error', { message: error.message || fallback })
+}
 
-// ============================================
-// ✅ ROTAS DO ADMIN PANEL
-// ============================================
-app.post('/api/admin/login', async (req, res) => {
-  const { password } = req.body
-  if (password === 'admin123') {
-    const token = crypto.randomBytes(32).toString('hex')
-    adminTokens[token] = { loginTime: Date.now() }
-    res.json({ success: true, token })
-  } else {
-    res.json({ success: false, error: 'Senha inválida' })
-  }
-})
-
-app.get('/api/admin/data', async (req, res) => {
-  const token = req.headers.authorization?.replace('Bearer ', '')
-  if (!token || !adminTokens[token]) {
-    return res.status(401).json({ success: false, error: 'Não autorizado' })
-  }
-  try {
-    const settings = await adminService.getAllSettings()
-    const transactions = await db.query(`SELECT * FROM transactions ORDER BY created_at DESC LIMIT 50`)
-    const houseBalance = await db.query(`SELECT SUM(amount) as total FROM transactions WHERE type = 'house_fee'`)
-    res.json({ settings, transactions: transactions.rows, houseBalance: parseFloat(houseBalance.rows[0]?.total || 0), rooms: Object.values(rooms) })
-  } catch (error) {
-    console.error('Erro admin data:', error)
-    res.json({ settings: {}, transactions: [], houseBalance: 0, rooms: [] })
-  }
-})
-
-app.post('/api/admin/settings', async (req, res) => {
-  const { token, monetizationEnabled } = req.body
-  if (!token || !adminTokens[token]) {
-    return res.status(401).json({ success: false, error: 'Não autorizado' })
-  }
-  try {
-    await adminService.updateSetting('monetization_enabled', monetizationEnabled ? 'true' : 'false')
-    res.json({ success: true })
-  } catch (error) {
-    console.error('Erro update settings:', error)
-    res.json({ success: false, error: error.message })
-  }
-})
-
-app.post('/api/admin/confirm-payment', async (req, res) => {
-  const { transactionId, token } = req.body
-  if (!token || !adminTokens[token]) {
-    return res.status(401).json({ success: false, error: 'Não autorizado' })
-  }
-  try {
-    await paymentService.confirmPayment(transactionId)
-    const txResult = await db.query(`SELECT room_code, player_type FROM transactions WHERE id = $1`, [transactionId])
-    if (txResult.rows.length === 0) {
-      return res.json({ success: false, error: 'Transação não encontrada' })
-    }
-    const roomCode = txResult.rows[0].room_code
-    const playerType = txResult.rows[0].player_type
-    const column = playerType === 'host' ? 'host_paid' : 'guest_paid'
-    await db.query(`UPDATE rooms SET ${column} = TRUE WHERE code = $1`, [roomCode])
-    if (rooms[roomCode]) {
-      rooms[roomCode][playerType === 'host' ? 'hostPaid' : 'guestPaid'] = true
-    }
-    const room = rooms[roomCode]
-    if (room && room.hostPaid && room.guestPaid && room.host) {
-      io.to(room.host).emit('bothPaid', { roomId: roomCode })
-    }
-    res.json({ success: true })
-  } catch (error) {
-    console.error('Erro confirm payment:', error)
-    res.status(500).json({ success: false, error: error.message })
-  }
-})
-
-app.get('/api/payment/pending', async (req, res) => {
-  try {
-    const result = await db.query(`SELECT * FROM transactions WHERE status = 'pending' ORDER BY created_at DESC`)
-    res.json({ transactions: result.rows })
-  } catch (error) {
-    console.error('Erro pending payments:', error)
-    res.json({ transactions: [] })
-  }
-})
-
-app.post('/api/payment/cancel', async (req, res) => {
-  const { transactionId } = req.body
-  try {
-    await db.query(`UPDATE transactions SET status = 'cancelled' WHERE id = $1`, [transactionId])
-    res.json({ success: true })
-  } catch (error) {
-    console.error('Erro cancel payment:', error)
-    res.json({ success: false, error: error.message })
-  }
-})
-
-app.post('/api/confirm-payment', async (req, res) => {
-  const { transactionId, password } = req.body
-  if (password !== 'admin123') return res.status(401).json({ success: false, error: 'Não autorizado' })
-  try {
-    await paymentService.confirmPayment(transactionId)
-    const txResult = await db.query(`SELECT room_code, player_type FROM transactions WHERE id = $1`, [transactionId])
-    if (txResult.rows.length === 0) return res.json({ success: false, error: 'Transação não encontrada' })
-    const roomCode = txResult.rows[0].room_code
-    const playerType = txResult.rows[0].player_type
-    const column = playerType === 'host' ? 'host_paid' : 'guest_paid'
-    await db.query(`UPDATE rooms SET ${column} = TRUE WHERE code = $1`, [roomCode])
-    if (rooms[roomCode]) {
-      rooms[roomCode][playerType === 'host' ? 'hostPaid' : 'guestPaid'] = true
-    }
-    const room = rooms[roomCode]
-    if (room && room.hostPaid && room.guestPaid && room.host) {
-      io.to(room.host).emit('bothPaid', { roomId: roomCode })
-    }
-    res.json({ success: true })
-  } catch (error) {
-    console.error('Erro confirmar pagamento:', error)
-    res.status(500).json({ success: false, error: error.message })
-  }
-})
-
-app.get('/admin', (req, res) => {
-  const adminPath = path.join(__dirname, 'public', 'admin.html')
-  res.sendFile(adminPath)
-})
-
-app.get('/api/monetization-status', async (req, res) => {
-  const settings = await adminService.getAllSettings()
-  res.json({
-    enabled: settings.monetization_enabled === 'true',
-    entryFee: parseFloat(settings.entry_fee),
-    prize: parseFloat(settings.prize),
-    houseFee: parseFloat(settings.house_fee)
+async function createPaymentFor(socket, room, player) {
+  const user = users.get(socket.data.playerId)
+  if (!user) throw new Error('Entre novamente antes de entrar na sala.')
+  if (!process.env.PIX_KEY) throw new Error('O PIX ainda não foi configurado pelo responsável pelo projeto.')
+  const playerType = player.seat === 0 ? 'host' : 'guest'
+  const payment = await paymentService.createTransaction({
+    roomId: room.code,
+    userId: socket.data.playerId,
+    amount: Number(room.entryFee),
+    playerType,
+    playerSeat: player.seat
   })
-})
+  socket.emit('paymentRequired', { roomId: room.code, playerType, playerSeat: player.seat, maxPlayers: room.maxPlayers, mode: room.mode, ...payment })
+}
 
-app.get('/health', (req, res) => res.json({ status: 'ok', timestamp: Date.now() }))
-
-// ============================================
-// ✅ BANCO DE DADOS
-// ============================================
-async function initDatabase() {
-  try {
-    const schema = fs.readFileSync('./database/schema.sql', 'utf8')
-    await db.query(schema)
-    await db.query(`ALTER TABLE transactions ADD COLUMN IF NOT EXISTS player_type VARCHAR(20)`)
-    console.log('✅ Banco pronto!')
-  } catch (err) {
-    console.error('❌ Erro banco:', err.message)
+function emitState(room, actorId) {
+  for (const player of room.players) {
+    const playerId = player.id
+    if (!playerId) continue
+    const socket = socketForPlayer(playerId)
+    if (!socket) continue
+    const publicPlayers = room.players.map(other => ({
+      id: other.id,
+      username: users.get(other.id)?.username || 'Jogador',
+      seat: other.seat,
+      team: other.team,
+      count: room.hands[other.id]?.length ?? 0,
+      isMe: other.id === playerId
+    }))
+    socket.emit('update', {
+      board: room.board,
+      turn: room.turn,
+      deckCount: room.deck.length,
+      myCount: room.hands[playerId]?.length ?? 0,
+      oppCount: room.hands[room.players.find(other => other.team !== player.team)?.id]?.length ?? 0,
+      players: publicPlayers,
+      mySeat: player.seat,
+      myTeam: player.team,
+      gameMode: room.mode,
+      openingTile: room.openingTile?.tile || null,
+      openingPlayerId: room.openingTile?.playerId || null,
+      paused: Boolean(room.paused),
+      disconnectedPlayerId: room.disconnectedPlayerId || null,
+      reconnectDeadline: room.reconnectDeadline || null
+    })
+  }
+  if (actorId && socketForPlayer(actorId)) {
+    emitToPlayer(actorId, 'tilePlayed', { hand: room.hands[actorId], board: room.board, deckCount: room.deck.length })
   }
 }
 
-// ============================================
-// ✅ SOCKET.IO
-// ============================================
-io.on('connection', (socket) => {
-  console.log('🔌 Conectado:', socket.id)
-  sendRoomList()
-
-  socket.on('register', async (username) => {
-    await db.query(`INSERT INTO users (id, username) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET username = $2`, [socket.id, username])
-    users[socket.id] = { username }
-    socket.emit('registered', { id: socket.id, username })
+function finishGame(room, winnerId, winnerTeam = null) {
+  clearTimeout(room.reconnectTimer)
+  room.paused = false
+  room.disconnectedPlayerId = null
+  room.reconnectDeadline = null
+  room.started = false
+  room.ended = true
+  gameService.endGame(room.code, winnerId || null, winnerTeam).catch(error => console.error('Could not save game result:', error.message))
+  emitState(room)
+  io.to(room.code).emit('gameOver', {
+    winnerId: winnerId || null,
+    winnerName: winnerId ? (users.get(winnerId)?.username || 'Jogador') : 'Empate',
+    winnerTeam,
+    gameMode: room.mode,
+    draw: !winnerId,
+    board: room.board
   })
+  for (const player of room.players) socketToRoom.delete(player.id)
+  broadcastRoomList()
+}
 
-  socket.on('reconnect', (data) => {
-    console.log('🔄 Socket reconectou:', socket.id)
-    const roomCode = socketToRoom[socket.id]
-    if (roomCode && rooms[roomCode]) {
-      socket.join(roomCode)
-    }
+function interruptGame(room) {
+  if (!room?.started || !room.paused) return
+  clearTimeout(room.reconnectTimer)
+  room.started = false
+  room.ended = true
+  room.paused = false
+  room.interruptedPlayerId = room.disconnectedPlayerId
+  room.disconnectedPlayerId = null
+  room.reconnectDeadline = null
+  gameService.endGame(room.code, null, null).catch(error => console.error('Could not save interrupted game:', error.message))
+  io.to(room.code).emit('gameInterrupted', { roomId: room.code, message: 'O jogador não voltou dentro do prazo. A partida foi interrompida.' })
+  for (const player of room.players) {
+    if (player.id !== room.interruptedPlayerId) socketToRoom.delete(player.id)
+  }
+  broadcastRoomList()
+}
+
+function sendGameStart(socket, room, player) {
+  socket.emit('gameStart', {
+    roomId: room.code,
+    hand: room.hands[player.id], isHost: player.seat === 0, seat: player.seat,
+    team: player.team, gameMode: room.mode, openingTile: room.openingTile?.tile || null,
+    openingPlayerId: room.openingTile?.playerId || null,
+    players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team })),
+    deckCount: room.deck.length, reconnected: true
   })
+}
 
-  socket.on('createRoom', async () => {
-    const room = await gameService.createRoom(socket.id)
-    rooms[room.code] = { 
-      code: room.code, 
-      host: socket.id, 
-      guest: null,
-      hostPaid: false, 
-      guestPaid: false, 
-      started: false,
-      board: [],
-      deck: [],
-      hands: {},
-      turn: socket.id
-    }
-    socketToRoom[socket.id] = room.code
-    socket.join(room.code)
-    console.log('🏠 Sala criada:', room.code)
-    
-    const settings = await adminService.getAllSettings()
-    if (settings.monetization_enabled === 'true') {
-      socket.emit('paymentRequired', { amount: parseFloat(settings.entry_fee), roomId: room.code, userId: socket.id, playerType: 'host' })
-    } else {
-      await paymentService.markRoomPaid(room.code, 'host')
-      rooms[room.code].hostPaid = true
-      socket.emit('roomCreated', { code: room.code })
-    }
-    sendRoomList()
-  })
-
-  socket.on('joinRoom', async (code) => {
-    const room = await gameService.getRoom(code)
-    if (!room) return socket.emit('error', { message: 'Sala não existe' })
-    if (room.started) return socket.emit('error', { message: 'Jogo já começou' })
-    if (room.guest_id) return socket.emit('error', { message: 'Sala cheia' })
-    if (room.host_id === socket.id) return socket.emit('error', { message: 'Você é o host!' })
-
-    await gameService.joinRoom(code, socket.id)
-    
-    rooms[code] = { 
-      code: code, 
-      host: room.host_id, 
-      guest: socket.id,
-      hostPaid: room.host_paid, 
-      guestPaid: room.guest_paid, 
-      started: room.started,
-      board: [],
-      deck: [],
-      hands: {},
-      turn: room.host_id
-    }
-    
-    socketToRoom[socket.id] = code
-    socket.join(code)
-    console.log('👤 Guest entrou:', code)
-
-    const settings = await adminService.getAllSettings()
-    if (settings.monetization_enabled === 'true') {
-      socket.emit('paymentRequired', { amount: parseFloat(settings.entry_fee), roomId: code, userId: socket.id, playerType: 'guest' })
-    } else {
-      await paymentService.markRoomPaid(code, 'guest')
-      rooms[code].guestPaid = true
-      io.to(rooms[code].host).emit('guestJoined', { code })
-      io.to(rooms[code].host).emit('bothPaid', { roomId: code })
-      socket.emit('roomJoined', { code })
-    }
-    sendRoomList()
-  })
-
-  socket.on('startGame', async (code) => {
-    const room = rooms[code]
-    if (!room) return socket.emit('error', { message: 'Sala não encontrada' })
-    if (room.host !== socket.id) return socket.emit('error', { message: 'Apenas host pode iniciar' })
-    if (!room.guest) return socket.emit('error', { message: 'Aguarde o convidado' })
-    if (room.started) return
-
-    const settings = await adminService.getAllSettings()
-    if (settings.monetization_enabled === 'true' && (!room.hostPaid || !room.guestPaid)) {
-      return socket.emit('error', { message: 'Ambos devem pagar!' })
-    }
-
-    await gameService.startGame(code)
-    rooms[code].started = true
-    
-    const deck = generateDeck()
-    rooms[code].deck = deck.slice(14)
-    rooms[code].hands = { [room.host]: deck.slice(0, 7), [room.guest]: deck.slice(7, 14) }
-    rooms[code].board = []
-    rooms[code].turn = room.host
-
-    io.to(room.host).emit('gameStart', { hand: rooms[code].hands[room.host], isHost: true, deckCount: rooms[code].deck.length, opponent: users[room.guest]?.username || 'Oponente' })
-    io.to(room.guest).emit('gameStart', { hand: rooms[code].hands[room.guest], isHost: false, deckCount: rooms[code].deck.length, opponent: users[room.host]?.username || 'Oponente' })
-    io.emit('update', { board: [], turn: rooms[code].turn, deckCount: rooms[code].deck.length })
-  })
-
-  socket.on('play', async ({ code, tile, side }) => {
-    const room = rooms[code]
-    if (!room) return socket.emit('error', { message: 'Sala não encontrada' })
-    if (room.turn !== socket.id) return socket.emit('error', { message: 'Não é sua vez!' })
-
-    const hand = room.hands[socket.id]
-    if (!hand) return socket.emit('error', { message: 'Mão não encontrada' })
-
-    const tile0 = Number(tile[0]), tile1 = Number(tile[1])
-    const tileIndex = hand.findIndex(t => Number(t[0]) === tile0 && Number(t[1]) === tile1)
-    if (tileIndex === -1) return socket.emit('error', { message: 'Você não tem esta pedra!' })
-
-    if (room.board.length === 0) {
-      room.board.push([tile0, tile1])
-    } else {
-      const left = room.board[0][0], right = room.board[room.board.length - 1][1]
-      let played = false
-      if (side === 'left') {
-        if (tile1 === left) { room.board.unshift([tile0, tile1]); played = true }
-        else if (tile0 === left) { room.board.unshift([tile1, tile0]); played = true }
+io.on('connection', socket => {
+  socket.on('register', async payload => {
+    try {
+      const name = String(payload?.username || '').trim().slice(0, 32)
+      if (!name) return socket.emit('error', { message: 'Digite seu nome para continuar.' })
+      const playerId = String(payload?.playerId || '')
+      const reconnectToken = String(payload?.reconnectToken || '')
+      if (!/^[a-zA-Z0-9_-]{20,50}$/.test(playerId)) throw new Error('Não foi possível identificar esta sessão. Atualize a página e tente novamente.')
+      if (!/^[a-zA-Z0-9_-]{20,50}$/.test(reconnectToken)) throw new Error('Não foi possível validar esta sessão. Atualize a página e tente novamente.')
+      const knownReconnectToken = playerReconnectTokens.get(playerId)
+      if (knownReconnectToken && knownReconnectToken !== reconnectToken) throw new Error('Esta sessão não corresponde ao jogador da sala.')
+      const previousSocketId = playerSockets.get(playerId)
+      const user = await gameService.registerUser(playerId, name)
+      playerReconnectTokens.set(playerId, reconnectToken)
+      socket.data.playerId = playerId
+      users.set(playerId, user)
+      playerSockets.set(playerId, socket.id)
+      if (previousSocketId && previousSocketId !== socket.id) io.sockets.sockets.get(previousSocketId)?.disconnect(true)
+      socket.emit('registered', { id: playerId, username: user.username })
+      const code = socketToRoom.get(playerId)
+      const room = code ? rooms.get(code) : null
+      const player = room?.players.find(item => item.id === playerId)
+      if (room?.ended && room.interruptedPlayerId === playerId) {
+        socket.emit('gameInterrupted', { roomId: room.code, message: 'Você não voltou dentro do prazo. A partida foi interrompida.' })
+        room.interruptedPlayerId = null
+        socketToRoom.delete(playerId)
       }
-      if (side === 'right' && !played) {
-        if (tile0 === right) { room.board.push([tile0, tile1]); played = true }
-        else if (tile1 === right) { room.board.push([tile1, tile0]); played = true }
+      if (room && player && !room.ended) {
+        socket.join(room.code)
+        if (room.paused && room.disconnectedPlayerId === playerId) {
+          clearTimeout(room.reconnectTimer)
+          room.reconnectTimer = null
+          room.paused = false
+          room.disconnectedPlayerId = null
+          room.reconnectDeadline = null
+          io.to(room.code).emit('connectionRestored', { roomId: room.code, username: user.username })
+        }
+        if (room.started) sendGameStart(socket, room, player)
+        else socket.emit('roomJoined', { code: room.code, mode: room.mode, maxPlayers: room.maxPlayers, seat: player.seat, bettingEnabled: room.bettingEnabled, entryFee: room.entryFee, reconnected: true })
+        if (room.started) emitState(room)
+        else io.to(room.code).emit('playersChanged', { roomId: room.code, players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team, paid: item.paid })), mode: room.mode, maxPlayers: room.maxPlayers })
       }
-      if (!played) return socket.emit('error', { message: 'Não encaixa!' })
+      await broadcastRoomList()
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível entrar.') }
+  })
+
+  socket.on('createRoom', async payload => {
+    try {
+      const playerId = socket.data.playerId
+      if (!playerId || !users.has(playerId)) throw new Error('Faça seu cadastro antes de criar uma sala.')
+      const config = await paymentService.getPaymentConfig()
+      if (config.enabled && !process.env.PIX_KEY) throw new Error('O PIX não está configurado. Avise o administrador.')
+      const mode = payload?.mode === 'duplas' ? 'duplas' : 'x1'
+      const roomRecord = await gameService.createRoom(playerId, config.enabled, config.amount, mode)
+      const room = {
+        code: roomRecord.code, mode, maxPlayers: roomRecord.maxPlayers,
+        host: playerId, guest: null, players: roomRecord.players.map(player => ({ id: player.user_id, seat: Number(player.seat), team: Number(player.team), paid: Boolean(player.paid) })),
+        hostPaid: false, guestPaid: false, bettingEnabled: config.enabled,
+        entryFee: config.amount, started: false, ended: false,
+        board: [], deck: [], hands: {}, turn: playerId, consecutivePasses: 0, openingTile: null,
+        paused: false, reconnectTimer: null, disconnectedPlayerId: null, reconnectDeadline: null
+      }
+      rooms.set(room.code, room)
+      socket.join(room.code)
+      socketToRoom.set(playerId, room.code)
+      socket.emit('roomCreated', { code: room.code, mode: room.mode, maxPlayers: room.maxPlayers, bettingEnabled: room.bettingEnabled, entryFee: room.entryFee })
+      if (room.bettingEnabled) await createPaymentFor(socket, room, room.players[0])
+      await broadcastRoomList()
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível criar a sala.') }
+  })
+
+  socket.on('joinRoom', async rawCode => {
+    try {
+      const playerId = socket.data.playerId
+      if (!playerId || !users.has(playerId)) throw new Error('Faça seu cadastro antes de entrar em uma sala.')
+      const code = String(rawCode || '').trim().toUpperCase()
+      const record = await gameService.getRoom(code)
+      if (!record || record.started || record.ended) throw new Error('Sala indisponível.')
+      if (record.players.length >= Number(record.max_players)) throw new Error('Esta sala já está cheia.')
+      const hostSocket = socketForPlayer(record.host_id)
+      if (!hostSocket) throw new Error('O anfitrião saiu da sala. Escolha outra sala.')
+      const joined = await gameService.joinRoom(code, playerId)
+      if (!joined) throw new Error('Outro jogador entrou primeiro. Atualize a lista de salas.')
+      let room = rooms.get(code)
+      if (!room) {
+        room = {
+          code, mode: record.game_mode, maxPlayers: Number(record.max_players), host: record.host_id,
+          guest: joined.seat === 1 ? playerId : record.guest_id,
+          players: record.players.map(player => ({ id: player.user_id, seat: Number(player.seat), team: Number(player.team), paid: Boolean(player.paid) })),
+          hostPaid: Boolean(record.host_paid), guestPaid: Boolean(record.guest_paid),
+          bettingEnabled: Boolean(record.betting_enabled), entryFee: Number(record.entry_fee),
+          started: false, ended: false, board: [], deck: [], hands: {}, turn: record.host_id, consecutivePasses: 0, openingTile: null,
+          paused: false, reconnectTimer: null, disconnectedPlayerId: null, reconnectDeadline: null
+        }
+        rooms.set(code, room)
+      }
+      const added = { id: playerId, seat: joined.seat, team: room.mode === 'duplas' ? joined.seat % 2 === 0 ? 0 : 1 : joined.seat, paid: false }
+      room.players.push(added)
+      if (joined.seat === 1) room.guest = playerId
+      socket.join(code)
+      for (const player of room.players) socketForPlayer(player.id)?.join(code)
+      socketToRoom.set(playerId, code)
+      socket.emit('roomJoined', { code, mode: room.mode, maxPlayers: room.maxPlayers, seat: joined.seat, bettingEnabled: room.bettingEnabled, entryFee: room.entryFee })
+      io.to(code).emit('playersChanged', { roomId: code, players: room.players.map(player => ({ id: player.id, username: users.get(player.id)?.username || 'Jogador', seat: player.seat, team: player.team, paid: player.paid })), mode: room.mode, maxPlayers: room.maxPlayers })
+      emitToPlayer(room.host, 'opponentJoined', { roomId: code, username: users.get(playerId)?.username })
+      if (room.bettingEnabled) await createPaymentFor(socket, room, added)
+      if (!room.bettingEnabled && room.players.length === room.maxPlayers) io.to(code).emit('readyToStart', { roomId: code })
+      await broadcastRoomList()
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível entrar na sala.') }
+  })
+
+  socket.on('retryPayment', async rawCode => {
+    try {
+      const code = String(rawCode || '').toUpperCase()
+      const room = rooms.get(code)
+      const player = room?.players.find(item => item.id === socket.data.playerId)
+      if (!room?.bettingEnabled || room.started || !player) throw new Error('Não é possível gerar um novo PIX para esta sala.')
+      const playerType = player.seat === 0 ? 'host' : 'guest'
+      const savedRoom = await gameService.getRoom(code)
+      if (savedRoom?.players.find(item => Number(item.seat) === player.seat)?.paid) throw new Error('Este pagamento já foi confirmado.')
+      if (!await paymentService.canRetryPayment(code, socket.data.playerId, playerType, player.seat)) throw new Error('Só é possível gerar outro PIX depois que o anterior for cancelado pelo administrador.')
+      await createPaymentFor(socket, room, player)
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível gerar outro PIX.') }
+  })
+
+  socket.on('startGame', async codeValue => {
+    try {
+      const code = String(codeValue || '').toUpperCase()
+      const room = rooms.get(code)
+      const playerId = socket.data.playerId
+      if (!room || room.host !== playerId) throw new Error('Somente o anfitrião pode iniciar a partida.')
+      if (room.players.length !== room.maxPlayers) throw new Error(`Aguardando os ${room.maxPlayers} jogadores.`)
+      if (room.players.some(player => !socketForPlayer(player.id))) throw new Error('Todos os jogadores precisam estar conectados para iniciar.')
+      if (room.started) return
+      if (room.bettingEnabled) {
+        const persisted = await gameService.getRoom(code)
+        if (!persisted?.players.every(player => player.paid)) throw new Error(`Aguardando a confirmação dos ${room.maxPlayers} pagamentos no painel.`)
+        room.hostPaid = true
+        room.guestPaid = true
+        room.players.forEach(player => { player.paid = true })
+      }
+      room.started = true
+      room.deck = generateDeck()
+      room.hands = Object.fromEntries(room.players.map(player => [player.id, room.deck.splice(0, 7)]))
+      room.board = []
+      room.openingTile = chooseOpeningTile(room.players, room.hands)
+      room.turn = room.openingTile?.playerId || room.host
+      room.consecutivePasses = 0
+      await gameService.startGame(code)
+      for (const player of room.players) {
+        emitToPlayer(player.id, 'gameStart', { roomId: room.code, hand: room.hands[player.id], isHost: player.seat === 0, seat: player.seat, team: player.team, gameMode: room.mode, openingTile: room.openingTile?.tile || null, openingPlayerId: room.openingTile?.playerId || null, players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team })), deckCount: room.deck.length })
+      }
+      emitState(room)
+      await broadcastRoomList()
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível iniciar a partida.') }
+  })
+
+  socket.on('play', payload => {
+    try {
+      const code = String(payload?.code || '').toUpperCase()
+      const room = rooms.get(code)
+      const tile = payload?.tile
+      const side = payload?.side
+      const playerId = socket.data.playerId
+      if (!room?.started || room.ended || room.paused || room.turn !== playerId) {
+        console.error('Turno recusado', { code, started: room?.started, paused: room?.paused, turnId: room?.turn, playerId, player: room?.players.find(item => item.id === playerId) })
+        throw new Error('Ainda não é sua vez.')
+      }
+      if (!Array.isArray(tile) || tile.length !== 2 || tile.some(value => !Number.isInteger(value) || value < 0 || value > 6)) throw new Error('Peça inválida.')
+      const hand = room.hands[playerId] || []
+      const index = hand.findIndex(item => (item[0] === tile[0] && item[1] === tile[1]) || (item[0] === tile[1] && item[1] === tile[0]))
+      if (index < 0) throw new Error('Essa peça não está na sua mão.')
+      let played = hand[index].slice()
+      if (room.board.length === 0) {
+        if (side !== 'center') throw new Error('Comece a partida pelo centro da mesa.')
+        if (room.openingTile && (played[0] !== room.openingTile.tile[0] || played[1] !== room.openingTile.tile[1])) throw new Error('A primeira jogada deve ser a peça de abertura da partida.')
+        room.board.push(played)
+      } else {
+        played = orientTileForSide(played, side, room.board)
+        if (side === 'left') room.board.unshift(played)
+        else room.board.push(played)
+      }
+      hand.splice(index, 1)
+      room.consecutivePasses = 0
+      const player = room.players.find(item => item.id === playerId)
+      if (!hand.length) return finishGame(room, playerId, room.mode === 'duplas' ? player.team : null)
+      const currentIndex = room.players.findIndex(item => item.id === playerId)
+      room.turn = room.players[(currentIndex + 1) % room.players.length].id
+      emitState(room, playerId)
+    } catch (error) { safeEmitError(socket, error, 'Jogada inválida.') }
+  })
+
+  socket.on('buyTile', payload => {
+    const room = rooms.get(String(payload?.code || '').toUpperCase())
+    const playerId = socket.data.playerId
+    if (!room?.started || room.ended || room.paused || room.turn !== playerId) return
+    if (canPlay(room.hands[playerId], room.board)) return socket.emit('error', { message: 'Você tem uma peça que pode jogar.' })
+    if (!room.deck.length) return socket.emit('error', { message: 'O monte acabou. Passe a vez.' })
+    room.hands[playerId].push(room.deck.pop())
+    socket.emit('tileBought', { hand: room.hands[playerId], deckCount: room.deck.length, board: room.board })
+    emitState(room)
+  })
+
+  socket.on('passTurn', payload => {
+    const room = rooms.get(String(payload?.code || '').toUpperCase())
+    const playerId = socket.data.playerId
+    if (!room?.started || room.ended || room.paused || room.turn !== playerId || room.deck.length || canPlay(room.hands[playerId], room.board)) return
+    room.consecutivePasses++
+    if (room.consecutivePasses >= room.players.length) {
+      const result = blockedOutcome(room.players, room.hands)
+      return finishGame(room, result.winnerId, result.winnerTeam)
     }
-
-    hand.splice(tileIndex, 1)
-
-    if (hand.length === 0) {
-      const settings = await adminService.getAllSettings()
-      if (settings.monetization_enabled === 'true') await paymentService.recordHouseFee(code, parseFloat(settings.house_fee))
-      await gameService.endGame(code, socket.id)
-      io.emit('gameOver', { winner: socket.id })
-      delete rooms[code]
-      delete socketToRoom[socket.id]
-      sendRoomList()
-      return
-    }
-
-    room.turn = room.turn === room.host ? room.guest : room.host
-    socket.emit('tilePlayed', { hand: room.hands[socket.id], board: room.board, turn: room.turn, deckCount: room.deck.length })
-    io.emit('update', { board: room.board, turn: room.turn, deckCount: room.deck.length })
+    const currentIndex = room.players.findIndex(item => item.id === playerId)
+    room.turn = room.players[(currentIndex + 1) % room.players.length].id
+    emitState(room)
   })
-
-  socket.on('buyTile', ({ code }) => {
-    const room = rooms[code]
-    if (!room || room.turn !== socket.id || room.deck.length === 0) return socket.emit('error', { message: 'Erro ao comprar' })
-    const tile = room.deck.pop()
-    room.hands[socket.id].push(tile)
-    socket.emit('tileBought', { hand: room.hands[socket.id], deckCount: room.deck.length, board: room.board })
-  })
-
-  socket.on('passTurn', ({ code }) => {
-    const room = rooms[code]
-    if (!room || room.turn !== socket.id) return
-    room.turn = room.turn === room.host ? room.guest : room.host
-    io.emit('update', { board: room.board, turn: room.turn, deckCount: room.deck.length })
-  })
-
-  socket.on('paymentConfirmed', (data) => console.log('💰 Pagamento confirmado:', data))
 
   socket.on('disconnect', () => {
-    console.log('❌ Disconnect:', socket.id)
-    sendRoomList()
+    const playerId = socket.data.playerId
+    if (!playerId || playerSockets.get(playerId) !== socket.id) return
+    playerSockets.delete(playerId)
+    const code = socketToRoom.get(playerId)
+    const room = code ? rooms.get(code) : null
+    if (room?.started && !room.ended && !room.bettingEnabled) {
+      room.paused = true
+      room.disconnectedPlayerId = playerId
+      room.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS
+      clearTimeout(room.reconnectTimer)
+      room.reconnectTimer = setTimeout(() => interruptGame(room), RECONNECT_GRACE_MS)
+      io.to(code).emit('opponentDisconnected', { roomId: code, username: users.get(playerId)?.username || 'Um jogador', timeoutSeconds: RECONNECT_GRACE_MS / 1000 })
+      emitState(room)
+    } else if (code && room) {
+      io.to(code).emit('opponentDisconnected', { roomId: code, username: users.get(playerId)?.username || 'Um jogador' })
+    }
+    broadcastRoomList()
   })
 })
 
-function sendRoomList() {
-  const list = Object.values(rooms).map(r => ({ 
-    code: r.code, 
-    players: (r.host ? 1 : 0) + (r.guest ? 1 : 0), 
-    started: r.started, 
-    hostPaid: r.hostPaid || false, 
-    guestPaid: r.guestPaid || false 
-  }))
-  console.log('📋 Lista de salas:', list)
-  io.emit('roomList', list)
-}
-
-// ============================================
-// ✅ INICIAR SERVIDOR
-// ============================================
-const PORT = process.env.PORT || 3000
-
-initDatabase().then(() => {
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log('============================================')
-    console.log('🚀 Servidor na porta', PORT)
-    console.log('🔐 Admin: http://localhost:' + PORT + '/admin')
-    console.log('🎮 Jogo: http://localhost:' + PORT)
-    console.log('📊 PostgreSQL: Conectado')
-    console.log('============================================')
-  })
-})
+const port = Number(process.env.PORT || 3000)
+server.listen(port, () => console.log(`Skill Arena disponível na porta ${port}`))

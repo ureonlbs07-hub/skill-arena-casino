@@ -286,7 +286,7 @@ body:has(#home-screen.active) { padding: 0 clamp(18px, 6vw, 96px); background: r
 .join-copy div { display: grid; gap: 3px; }
 .join-copy strong { color: #e9e5d8; font-size: .84rem; }
 .join-copy div > span { color: #8c998d; font-size: .71rem; }
-.home-footer { display: flex; justify-content: space-between; padding: 22px 0 19px; color: #707d71; font-size: .63rem; letter-spacing: .07em; }
+.home-footer { display: flex; justify-content: space-between; gap: 12px; padding: 22px 0 19px; color: #707d71; font-size: .63rem; letter-spacing: .07em; }
 .home-footer i { margin: 0 6px; color: var(--gold); font-style: normal; }
 .home-footer span:last-child { letter-spacing: 0; }
 .back-home { display: block; min-height: 36px; margin: 0 0 19px; padding: 6px 0; color: #aab69f; background: transparent; font-size: .82rem; }
@@ -319,11 +319,11 @@ body:has(#home-screen.active) { padding: 0 clamp(18px, 6vw, 96px); background: r
   .section-heading h2 { font-size: 1.9rem; }
   .section-aside { font-size: .72rem; }
   .mode-cards { grid-template-columns: 1fr; gap: 10px; }
-  .mode-card { min-height: 145px; grid-template-columns: 55px 1fr auto; gap: 13px; padding: 17px 15px; }
+  .mode-card { min-height: 145px; grid-template-columns: 55px minmax(0,1fr); gap: 12px 13px; padding: 17px 15px; }
   .mode-icon { width: 49px; height: 80px; font-size: 1.28rem; }
   .mode-copy h3 { font-size: 1.45rem; }
   .mode-copy p { font-size: .7rem; }
-  .mode-link { grid-column: auto; justify-self: end; min-height: 36px; padding: 7px 9px; font-size: .65rem; }
+  .mode-link { grid-column: 2; justify-self: start; min-height: 36px; padding: 7px 9px; font-size: .65rem; }
   .home-join { align-items: flex-start; flex-direction: column; margin-top: 12px; padding: 15px; }
   .join-button { width: 100%; }
   .home-footer { padding-top: 17px; font-size: .58rem; }

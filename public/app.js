@@ -14,6 +14,11 @@ let openingTile = null
 let roomPaused = false
 let reconnectTimeoutSeconds = 60
 let pendingGameMode = null
+let soloGame = false
+let soloStock = []
+let soloBotHand = []
+let soloTurnPlayer = null
+let soloRoundToken = 0
 
 const byId = id => document.getElementById(id)
 const showScreen = id => {
@@ -38,6 +43,168 @@ function startWithMode(mode) {
   openLogin()
 }
 
+function startSoloGame() {
+  pendingGameMode = null
+  soloRoundToken++
+  soloGame = true
+  room = null
+  myId = 'solo-human'
+  isHost = false
+  gameMode = 'solo'
+  myTeam = 0
+  selectedTile = null
+  roomPaused = false
+  const tiles = []
+  for (let first = 0; first <= 6; first++) {
+    for (let second = first; second <= 6; second++) tiles.push([first, second])
+  }
+  for (let index = tiles.length - 1; index > 0; index--) {
+    const other = Math.floor(Math.random() * (index + 1))
+    ;[tiles[index], tiles[other]] = [tiles[other], tiles[index]]
+  }
+  hand = tiles.splice(0, 7)
+  soloBotHand = tiles.splice(0, 7)
+  soloStock = tiles
+  deck = soloStock.length
+  currentBoard = []
+  openingTile = chooseSoloOpening(hand, soloBotHand)
+  soloTurnPlayer = openingTile.playerId
+  currentPlayers = []
+  byId('modeTitle').textContent = 'Solo · vs. máquina'
+  byId('buyDeckButton').classList.remove('hidden')
+  byId('game-screen').classList.remove('game-finished')
+  byId('gameResult').classList.add('hidden')
+  showScreen('game-screen')
+  renderBoard([])
+  setCount('deckCount', deck)
+  setCount('myCount', hand.length)
+  byId('placementControls').classList.add('hidden')
+  byId('passBtn').classList.add('hidden')
+  setSoloTurn(soloTurnPlayer)
+  animateHandDeal(0, hand.length)
+  if (soloTurnPlayer === 'solo-machine') window.setTimeout(() => runSoloMachineTurn(soloRoundToken), 550)
+}
+
+function chooseSoloOpening(playerHand, machineHand) {
+  let opening = null
+  for (const [playerId, tiles] of [['solo-human', playerHand], ['solo-machine', machineHand]]) {
+    for (const tile of tiles) {
+      const strength = tile[0] === tile[1] ? 100 + tile[0] : tile[0] + tile[1]
+      if (!opening || strength > opening.strength) opening = { playerId, tile: tile.slice(), strength }
+    }
+  }
+  return opening
+}
+
+function soloMoves(tiles) {
+  if (!currentBoard.length) {
+    const index = tiles.findIndex(tile => tile[0] === openingTile?.tile[0] && tile[1] === openingTile?.tile[1])
+    return index < 0 ? [] : [{ index, side: 'center', tile: tiles[index] }]
+  }
+  const ends = getBoardEnds(currentBoard)
+  const moves = []
+  tiles.forEach((tile, index) => {
+    if (tile.includes(ends.left)) moves.push({ index, side: 'left', tile })
+    if (tile.includes(ends.right)) moves.push({ index, side: 'right', tile })
+  })
+  return moves
+}
+
+function setSoloTurn(playerId) {
+  soloTurnPlayer = playerId
+  myTurn = playerId === 'solo-human'
+  currentPlayers = [
+    { id: 'solo-human', username: 'Você', seat: 0, team: 0, count: hand.length },
+    { id: 'solo-machine', username: 'Máquina', seat: 1, team: 1, count: soloBotHand.length }
+  ]
+  renderPlayerSeats(currentPlayers)
+  setCount('myCount', hand.length)
+  setCount('oppCount', soloBotHand.length)
+  byId('turn').textContent = myTurn ? 'Sua vez' : 'Vez da máquina'
+  byId('turn').classList.toggle('active', myTurn)
+  byId('handHint').textContent = myTurn
+    ? (!currentBoard.length && openingTile?.playerId === myId ? `Comece com ${openingTile.tile[0]} | ${openingTile.tile[1]}` : 'Sua vez · toque numa peça para jogar')
+    : 'A máquina está pensando…'
+  renderHand()
+  if (myTurn) checkMoves(currentBoard)
+  else hideMoveControls()
+}
+
+function orientSoloTile(tile, side) {
+  if (side === 'center') return tile.slice()
+  const match = side === 'left' ? currentBoard[0][0] : currentBoard[currentBoard.length - 1][1]
+  if (side === 'left') {
+    if (tile[1] === match) return tile.slice()
+    if (tile[0] === match) return [tile[1], tile[0]]
+  } else {
+    if (tile[0] === match) return tile.slice()
+    if (tile[1] === match) return [tile[1], tile[0]]
+  }
+  return null
+}
+
+function applySoloMove(playerId, move) {
+  const tiles = playerId === 'solo-human' ? hand : soloBotHand
+  const oriented = orientSoloTile(move.tile, move.side)
+  if (!oriented) return
+  if (move.side === 'left') currentBoard.unshift(oriented)
+  else currentBoard.push(oriented)
+  tiles.splice(move.index, 1)
+  selectedTile = null
+  renderBoard(currentBoard)
+  setSoloTurn(playerId === 'solo-human' ? 'solo-machine' : 'solo-human')
+  if (!tiles.length) {
+    finishSoloGame(playerId)
+    return
+  }
+  if (soloTurnPlayer === 'solo-machine') {
+    const token = soloRoundToken
+    window.setTimeout(() => runSoloMachineTurn(token), 520)
+  }
+}
+
+function finishSoloGame(winnerId, draw = false) {
+  soloTurnPlayer = null
+  myTurn = false
+  byId('game-screen').classList.add('game-finished')
+  byId('turn').textContent = 'Partida encerrada'
+  byId('turn').classList.remove('active')
+  hideMoveControls()
+  byId('resultTitle').textContent = draw ? 'Deu empate' : winnerId === 'solo-human' ? 'Você venceu!' : 'A máquina venceu'
+  byId('resultDetail').textContent = draw ? 'As duas mãos ficaram com a mesma pontuação.' : winnerId === 'solo-human' ? 'Você baixou todas as suas pedras.' : 'A máquina baixou todas as pedras primeiro.'
+  byId('gameResult').classList.remove('hidden')
+}
+
+async function runSoloMachineTurn(token) {
+  if (!soloGame || token !== soloRoundToken || soloTurnPlayer !== 'solo-machine') return
+  setSoloTurn('solo-machine')
+  await new Promise(resolve => window.setTimeout(resolve, 420))
+  if (!soloGame || token !== soloRoundToken || soloTurnPlayer !== 'solo-machine') return
+  let moves = soloMoves(soloBotHand)
+  while (!moves.length && soloStock.length && soloGame && token === soloRoundToken) {
+    soloBotHand.push(soloStock.pop())
+    deck = soloStock.length
+    setCount('deckCount', deck)
+    setCount('oppCount', soloBotHand.length)
+    await new Promise(resolve => window.setTimeout(resolve, 330))
+    moves = soloMoves(soloBotHand)
+  }
+  if (!soloGame || token !== soloRoundToken) return
+  if (!moves.length) return finishSoloBlocked()
+  moves.sort((first, second) => {
+    const firstValue = first.tile[0] + first.tile[1] + Math.random() * 0.2
+    const secondValue = second.tile[0] + second.tile[1] + Math.random() * 0.2
+    return secondValue - firstValue
+  })
+  applySoloMove('solo-machine', moves[0])
+}
+
+function finishSoloBlocked() {
+  const humanScore = hand.flat().reduce((sum, pip) => sum + pip, 0)
+  const machineScore = soloBotHand.flat().reduce((sum, pip) => sum + pip, 0)
+  finishSoloGame(humanScore === machineScore ? null : humanScore < machineScore ? 'solo-human' : 'solo-machine', humanScore === machineScore)
+}
+
 function getStablePlayerCredentials(username) {
   const key = `skillArenaPlayer:${username.trim().toLocaleLowerCase('pt-BR')}`
   let credentials
@@ -55,6 +222,7 @@ socket.on('connect', () => {
 })
 
 socket.on('registered', data => {
+  if (soloGame) return
   myId = data.id
   if (pendingGameMode) {
     const mode = pendingGameMode
@@ -230,6 +398,8 @@ socket.on('bothPaid', data => {
 })
 
 socket.on('gameStart', data => {
+  if (soloGame) return
+  soloGame = false
   if (data.roomId) room = data.roomId
   hand = data.hand || []
   isHost = Boolean(data.isHost)
@@ -394,7 +564,13 @@ function renderPlayerSeats(players) {
 function returnToMenu() {
   byId('gameResult').classList.add('hidden')
   byId('game-screen').classList.remove('game-finished')
-  showScreen('menu-screen')
+  if (soloGame) {
+    soloGame = false
+    soloRoundToken++
+    soloStock = []
+    soloBotHand = []
+    showScreen('home-screen')
+  } else showScreen('menu-screen')
 }
 
 let currentBoard = []
@@ -757,6 +933,7 @@ function updatePlacementButtons() {
 function playSelected(side) {
   const tile = hand[selectedTile]
   if (!tile || !myTurn) return
+  if (soloGame) return applySoloMove('solo-human', { index: selectedTile, side, tile })
   socket.emit('play', { code: room, tile, side })
 }
 
@@ -772,11 +949,32 @@ function hideMoveControls() {
 }
 
 function buyTile() {
-  if (!myTurn || !room) return
+  if (!myTurn) return
   if (window.gsap && !prefersReducedMotion()) gsap.fromTo(byId('buyDeckButton'), { x: 0 }, { x: 3, yoyo: true, repeat: 5, duration: 0.045, clearProps: 'x' })
+  if (soloGame) {
+    if (!soloStock.length) return
+    hand.push(soloStock.pop())
+    deck = soloStock.length
+    renderHand()
+    setCount('myCount', hand.length)
+    setCount('deckCount', deck)
+    checkMoves(currentBoard)
+    return
+  }
+  if (!room) return
   socket.emit('buyTile', { code: room })
 }
-function passTurn() { if (myTurn && room) socket.emit('passTurn', { code: room }) }
+function passTurn() {
+  if (!myTurn) return
+  if (soloGame) {
+    if (soloStock.length || soloMoves(hand).length) return
+    const token = soloRoundToken
+    setSoloTurn('solo-machine')
+    window.setTimeout(() => runSoloMachineTurn(token), 420)
+    return
+  }
+  if (room) socket.emit('passTurn', { code: room })
+}
 
 document.addEventListener('keydown', event => {
   if (event.key === 'Enter' && byId('login-screen').classList.contains('active')) register()

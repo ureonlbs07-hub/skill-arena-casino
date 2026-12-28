@@ -4,6 +4,15 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Dominó - Skill Arena</title>
+  <meta name="theme-color" content="#0b1510">
+  <meta name="description" content="Jogue dominó no Skill Arena: X1, duplas ou solo contra a máquina.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Skill Arena">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -12,11 +21,16 @@
 <main id="home-screen" class="screen active">
   <header class="home-nav">
     <a class="brand-lockup" href="#inicio" aria-label="Skill Arena, início">
-      <span class="brand-mark" aria-hidden="true">✦</span>
+      <img class="brand-emblem" src="/icons/skill-arena-emblem.png" alt="">
       <span>SKILL <strong>ARENA</strong></span>
     </a>
-    <button class="home-nav-cta" type="button" onclick="openLogin()">Entrar <span aria-hidden="true">↗</span></button>
+    <div class="home-nav-actions">
+      <button id="installAppButton" class="install-app-button" type="button" hidden>Instalar app</button>
+      <button class="home-nav-cta" type="button" onclick="openLogin()">Entrar <span aria-hidden="true">↗</span></button>
+    </div>
   </header>
+
+  <div id="offlineBanner" class="offline-banner" role="status" hidden>Sem conexão. O modo solo continua disponível; partidas online precisam de internet.</div>
 
   <section class="home-hero" aria-labelledby="home-title">
     <div class="hero-copy">
@@ -39,7 +53,7 @@
   </section>
 
   <section class="home-modes" aria-labelledby="modes-title">
-    <div class="section-heading"><div><span class="eyebrow">ESCOLHA SUA MESA</span><h2 id="modes-title">Dois jeitos de jogar.</h2></div><span class="section-aside">A mesma paixão pelo jogo.</span></div>
+    <div class="section-heading"><div><span class="eyebrow">ESCOLHA SUA MESA</span><h2 id="modes-title">Jogue do seu jeito.</h2></div><span class="section-aside">Com amigos ou contra a máquina.</span></div>
     <div class="mode-cards">
       <article class="mode-card mode-x1">
         <div class="mode-icon" aria-hidden="true"><span>6</span><i></i><span>3</span></div>
@@ -50,6 +64,11 @@
         <div class="mode-icon duo-icon" aria-hidden="true"><span>4</span><i></i><span>4</span></div>
         <div class="mode-copy"><span class="mode-label">PARCERIA EM JOGO</span><h3>Duplas <small>2 × 2</small></h3><p>Monte seu time, combine a estratégia e joguem juntos.</p></div>
         <button type="button" class="mode-link" onclick="startWithMode('duplas')" aria-label="Jogar em duplas">Jogar em duplas <span aria-hidden="true">↗</span></button>
+      </article>
+      <article class="mode-card mode-solo">
+        <div class="mode-icon solo-icon" aria-hidden="true"><span>5</span><i></i><span>2</span></div>
+        <div class="mode-copy"><span class="mode-label">SEM ESPERA, SEM SALA</span><h3>Solo <small>vs. máquina</small></h3><p>Treine suas jogadas contra o adversário controlado pelo jogo. Funciona offline depois de instalar.</p></div>
+        <button type="button" class="mode-link" onclick="startSoloGame()" aria-label="Jogar solo contra a máquina">Jogar solo <span aria-hidden="true">↗</span></button>
       </article>
     </div>
   </section>
@@ -76,6 +95,7 @@
     <button type="button" class="back-home" onclick="showScreen('home-screen')">← Voltar à home</button>
     <h1>🎲 Dominó</h1>
     <p>Escolha o formato da partida</p>
+    <button class="btn-yellow" onclick="startSoloGame()">Jogar solo · contra a máquina</button>
     <button class="btn-green" onclick="createRoom('x1')">Criar sala · X1</button>
     <button class="btn-blue" onclick="createRoom('duplas')">Criar sala · Duplas (2×2)</button>
     <div class="payment-info" style="margin-top:18px;">
@@ -175,6 +195,7 @@
 
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
+<script src="/pwa.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

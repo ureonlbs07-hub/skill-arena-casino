@@ -19,6 +19,8 @@ let soloStock = []
 let soloBotHand = []
 let soloTurnPlayer = null
 let soloRoundToken = 0
+let activeTileDrag = null
+let suppressTileClickUntil = 0
 
 const byId = id => document.getElementById(id)
 const isCompactGameViewport = () => window.matchMedia('(max-width: 700px)').matches
@@ -129,7 +131,7 @@ function setSoloTurn(playerId) {
   byId('turn').textContent = myTurn ? 'Sua vez' : 'Vez da máquina'
   byId('turn').classList.toggle('active', myTurn)
   byId('handHint').textContent = myTurn
-    ? (!currentBoard.length && openingTile?.playerId === myId ? `Comece com ${openingTile.tile[0]} | ${openingTile.tile[1]}` : 'Sua vez · toque numa peça para jogar')
+    ? (!currentBoard.length && openingTile?.playerId === myId ? `Comece com ${openingTile.tile[0]} | ${openingTile.tile[1]}` : 'Sua vez · toque ou arraste uma peça até a mesa')
     : 'A máquina está pensando…'
   renderHand()
   if (myTurn) checkMoves(currentBoard)
@@ -452,7 +454,7 @@ socket.on('update', data => {
     : myTurn ? 'Sua vez' : `Vez de ${turnPlayer?.username || 'outro jogador'}`
   byId('turn').classList.toggle('active', myTurn)
   byId('handHint').textContent = myTurn
-    ? (!currentBoard.length && openingTile && data.openingPlayerId === myId ? `Comece com ${openingTile[0]} | ${openingTile[1]}` : 'Sua vez · toque numa peça para jogar')
+    ? (!currentBoard.length && openingTile && data.openingPlayerId === myId ? `Comece com ${openingTile[0]} | ${openingTile[1]}` : 'Sua vez · toque ou arraste uma peça até a mesa')
     : 'Aguarde sua vez para escolher uma peça'
   if (myTurn) checkMoves(data.board || [])
   else hideMoveControls()
@@ -609,7 +611,10 @@ function renderHand() {
   hand.forEach((tile, index) => {
     const element = createDomino(tile[0], tile[1], false)
     element.classList.toggle('selected', index === selectedTile)
-    element.onclick = () => selectTile(index)
+    element.onclick = () => {
+      if (performance.now() < suppressTileClickUntil) return
+      selectTile(index)
+    }
     element.setAttribute('role', 'button')
     element.tabIndex = myTurn ? 0 : -1
     element.setAttribute('aria-label', `Peça ${tile[0]} e ${tile[1]}`)
@@ -970,6 +975,98 @@ function playSelected(side) {
   if (soloGame) return applySoloMove('solo-human', { index: selectedTile, side, tile })
   socket.emit('play', { code: room, tile, side })
 }
+
+function finishTileDrag(event) {
+  const drag = activeTileDrag
+  if (!drag || (event.pointerId !== undefined && event.pointerId !== drag.pointerId)) return
+  activeTileDrag = null
+  drag.element.classList.remove('dragging')
+  drag.ghost?.remove()
+  byId('boardStage')?.classList.remove('drop-target')
+  if (!drag.moved) return
+  suppressTileClickUntil = performance.now() + 450
+
+  const tile = hand[drag.index]
+  const stage = byId('boardStage')
+  if (!tile || !stage) return
+  const rect = stage.getBoundingClientRect()
+  const droppedOnBoard = event.clientX >= rect.left && event.clientX <= rect.right
+    && event.clientY >= rect.top && event.clientY <= rect.bottom
+  if (!droppedOnBoard) {
+    selectedTile = null
+    renderHand()
+    byId('placementControls').classList.add('hidden')
+    byId('handHint').textContent = 'Solte a pedra sobre a mesa para jogar.'
+    return
+  }
+
+  const requiredOpeningTile = soloGame ? openingTile?.tile : openingTile
+  if (!currentBoard.length && requiredOpeningTile
+    && (tile[0] !== requiredOpeningTile[0] || tile[1] !== requiredOpeningTile[1])) {
+    selectTile(drag.index)
+    return
+  }
+
+  let side = 'center'
+  if (currentBoard.length) {
+    const ends = getBoardEnds(currentBoard)
+    const canLeft = tile.includes(ends.left)
+    const canRight = tile.includes(ends.right)
+    if (!canLeft && !canRight) {
+      selectedTile = null
+      renderHand()
+      byId('placementControls').classList.add('hidden')
+      byId('handHint').textContent = `Não encaixa. Toque numa pedra com ${ends.left} ou ${ends.right}.`
+      return
+    }
+    const wantsLeft = event.clientX < rect.left + rect.width / 2
+    side = wantsLeft && canLeft ? 'left' : canRight ? 'right' : 'left'
+  }
+  selectedTile = drag.index
+  playSelected(side)
+}
+
+document.addEventListener('pointerdown', event => {
+  const element = event.target.closest?.('#hand .domino')
+  if (!element || !myTurn || event.button !== 0) return
+  const index = [...byId('hand').children].indexOf(element)
+  if (index < 0) return
+  activeTileDrag = {
+    pointerId: event.pointerId,
+    element,
+    index,
+    startX: event.clientX,
+    startY: event.clientY,
+    moved: false,
+    ghost: null
+  }
+})
+
+document.addEventListener('pointermove', event => {
+  const drag = activeTileDrag
+  if (!drag || event.pointerId !== drag.pointerId) return
+  if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 9) return
+  if (!drag.moved) {
+    drag.moved = true
+    drag.element.classList.add('dragging')
+    drag.ghost = drag.element.cloneNode(true)
+    drag.ghost.classList.remove('selected', 'dragging')
+    drag.ghost.classList.add('drag-ghost')
+    drag.ghost.setAttribute('aria-hidden', 'true')
+    document.body.append(drag.ghost)
+  }
+  event.preventDefault()
+  drag.ghost.style.left = `${event.clientX}px`
+  drag.ghost.style.top = `${event.clientY}px`
+  const stage = byId('boardStage')
+  const rect = stage?.getBoundingClientRect()
+  const overBoard = rect && event.clientX >= rect.left && event.clientX <= rect.right
+    && event.clientY >= rect.top && event.clientY <= rect.bottom
+  stage?.classList.toggle('drop-target', Boolean(overBoard))
+})
+
+document.addEventListener('pointerup', finishTileDrag)
+document.addEventListener('pointercancel', finishTileDrag)
 
 function getBoardEnds(board) {
   if (!board?.length) return { left: null, right: null }

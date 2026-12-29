@@ -21,10 +21,12 @@ let soloTurnPlayer = null
 let soloRoundToken = 0
 
 const byId = id => document.getElementById(id)
+const isCompactGameViewport = () => window.matchMedia('(max-width: 700px)').matches
+  || window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches
 const showScreen = id => {
   document.querySelectorAll('.screen').forEach(screen => screen.classList.remove('active'))
   byId(id)?.classList.add('active')
-  if (id === 'game-screen' && window.matchMedia('(max-width: 700px)').matches) {
+  if (id === 'game-screen' && isCompactGameViewport()) {
     window.scrollTo(0, 0)
     window.requestAnimationFrame(() => window.scrollTo(0, 0))
   }
@@ -619,7 +621,7 @@ function renderHand() {
     }
     root.append(element)
   })
-  if (window.matchMedia('(max-width: 700px)').matches && byId('game-screen').classList.contains('active')) {
+  if (isCompactGameViewport() && byId('game-screen').classList.contains('active')) {
     window.requestAnimationFrame(() => {
       document.body.scrollTop = 0
       document.documentElement.scrollTop = 0
@@ -903,7 +905,7 @@ function selectTile(index) {
     byId('placementControls').classList.add('hidden')
     return
   }
-  if (soloGame && window.matchMedia('(max-width: 700px)').matches && tile) {
+  if (soloGame && isCompactGameViewport() && tile) {
     const ends = getBoardEnds(currentBoard)
     const side = !currentBoard.length ? 'center' : tile.includes(ends.right) ? 'right' : tile.includes(ends.left) ? 'left' : null
     if (side) {

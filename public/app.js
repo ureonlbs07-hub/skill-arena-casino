@@ -24,6 +24,10 @@ const byId = id => document.getElementById(id)
 const showScreen = id => {
   document.querySelectorAll('.screen').forEach(screen => screen.classList.remove('active'))
   byId(id)?.classList.add('active')
+  if (id === 'game-screen' && window.matchMedia('(max-width: 700px)').matches) {
+    window.scrollTo(0, 0)
+    window.requestAnimationFrame(() => window.scrollTo(0, 0))
+  }
 }
 
 function register() {
@@ -615,6 +619,13 @@ function renderHand() {
     }
     root.append(element)
   })
+  if (window.matchMedia('(max-width: 700px)').matches && byId('game-screen').classList.contains('active')) {
+    window.requestAnimationFrame(() => {
+      document.body.scrollTop = 0
+      document.documentElement.scrollTop = 0
+      window.scrollTo(0, 0)
+    })
+  }
 }
 
 function animateHandDeal(startIndex, endIndex) {
@@ -730,7 +741,6 @@ function renderBoard(board) {
     const animation = newTile ? animatePlacedTile(newTile) : null
     if (animation) animation.then(resolve)
     else resolve()
-    newTile?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest', inline: 'center' })
   }))
 }
 
@@ -886,7 +896,27 @@ function selectTile(index) {
   if (!myTurn) return
   const tile = hand[index]
   const requiredOpeningTile = soloGame ? openingTile?.tile : openingTile
-  if (!currentBoard.length && requiredOpeningTile && (tile?.[0] !== requiredOpeningTile[0] || tile?.[1] !== requiredOpeningTile[1])) return
+  if (!currentBoard.length && requiredOpeningTile && (tile?.[0] !== requiredOpeningTile[0] || tile?.[1] !== requiredOpeningTile[1])) {
+    selectedTile = null
+    renderHand()
+    byId('handHint').textContent = `Comece com ${requiredOpeningTile[0]} | ${requiredOpeningTile[1]}`
+    byId('placementControls').classList.add('hidden')
+    return
+  }
+  if (soloGame && window.matchMedia('(max-width: 700px)').matches && tile) {
+    const ends = getBoardEnds(currentBoard)
+    const side = !currentBoard.length ? 'center' : tile.includes(ends.right) ? 'right' : tile.includes(ends.left) ? 'left' : null
+    if (side) {
+      selectedTile = index
+      playSelected(side)
+      return
+    }
+    selectedTile = null
+    renderHand()
+    byId('handHint').textContent = `Não encaixa. Toque numa pedra com ${ends.left} ou ${ends.right}.`
+    byId('placementControls').classList.add('hidden')
+    return
+  }
   selectedTile = index
   renderHand()
   updatePlacementButtons()
@@ -930,9 +960,6 @@ function updatePlacementButtons() {
   byId('placeRight').classList.toggle('hidden', !canRight)
   byId('selectedTileLabel').textContent = tile ? `Peça selecionada: ${tile[0]} | ${tile[1]}` : 'Toque numa peça e escolha onde jogar'
   controls.classList.toggle('hidden', !myTurn || !tile)
-  if (myTurn && tile && window.matchMedia('(max-width: 700px)').matches) {
-    window.requestAnimationFrame(() => controls.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' }))
-  }
 }
 
 function playSelected(side) {
@@ -960,6 +987,7 @@ function buyTile() {
     if (!soloStock.length) return
     hand.push(soloStock.pop())
     deck = soloStock.length
+    byId('handHint').textContent = 'Sua vez · toque numa peça que encaixe'
     renderHand()
     setCount('myCount', hand.length)
     setCount('deckCount', deck)

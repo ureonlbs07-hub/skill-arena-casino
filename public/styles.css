@@ -656,3 +656,45 @@ body { padding: 0; background: #07170f; }
   .board-stage::after, .mode-banner::after, #turn.active::after { animation: none !important; }
   .game-result-card button, .placement-actions button { transition: none !important; }
 }
+
+/* Keep the solo game fixed in the mobile viewport while making move controls reachable. */
+@media (max-width: 700px) {
+  html:has(#game-screen.active) {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body:has(#game-screen.active) {
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  #game-screen.active {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    animation: none;
+    transform: none;
+  }
+  #game-screen.active .board-container { min-height: 0; flex: 1 1 0; }
+  #game-screen.active .board-stage { min-height: 0; }
+  #placementControls:not(.hidden) {
+    position: static;
+    width: 100%;
+    max-width: none;
+    margin: 2px 0 5px;
+    padding: 4px 7px;
+    border: 1px solid rgba(240,207,121,.55);
+    border-radius: 11px;
+    background: rgba(10,30,21,.72);
+    box-shadow: 0 2px 9px rgba(0,0,0,.3);
+  }
+  #selectedTileLabel { margin: 0 0 3px; font-size: .72rem; }
+  #placementControls .placement-actions { gap: 6px; }
+  #placementControls .placement-actions button { min-height: 42px; margin: 0; padding: 8px 7px; font-size: .76rem; }
+  #game-screen.active .hand { min-height: 82px; }
+}

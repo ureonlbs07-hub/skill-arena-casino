@@ -947,19 +947,17 @@ function selectTile(index) {
     byId('placementControls').classList.add('hidden')
     return
   }
-  if (soloGame && isCompactGameViewport() && tile) {
+  if (currentBoard.length && tile) {
     const ends = getBoardEnds(currentBoard)
-    const side = !currentBoard.length ? 'center' : tile.includes(ends.right) ? 'right' : tile.includes(ends.left) ? 'left' : null
-    if (side) {
-      selectedTile = index
-      playSelected(side)
+    const canLeft = tile.includes(ends.left)
+    const canRight = tile.includes(ends.right)
+    if (!canLeft && !canRight) {
+      selectedTile = null
+      renderHand()
+      byId('handHint').textContent = `Não encaixa. Toque numa pedra com ${ends.left} ou ${ends.right}.`
+      byId('placementControls').classList.add('hidden')
       return
     }
-    selectedTile = null
-    renderHand()
-    byId('handHint').textContent = `Não encaixa. Toque numa pedra com ${ends.left} ou ${ends.right}.`
-    byId('placementControls').classList.add('hidden')
-    return
   }
   selectedTile = index
   renderHand()

@@ -22,6 +22,8 @@ router.post('/logout', requireAdmin, (req, res) => {
   res.json({ success: true })
 })
 
+router.get('/visits', requireAdmin, require('./visits').summary)
+
 router.get('/data', requireAdmin, async (req, res, next) => {
   try {
     const [houseBalance, transactions, settings, rooms] = await Promise.all([

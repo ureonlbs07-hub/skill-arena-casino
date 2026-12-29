@@ -221,6 +221,18 @@
       </div>
     </div>
     
+    <section aria-labelledby="visitsTitle" style="margin:24px 0">
+      <h2 id="visitsTitle">Acessos ao jogo</h2>
+      <p style="margin:8px 0 16px">Aberturas por aba e origem a cada 30 minutos. Horário de Brasília.</p>
+      <div class="stats-grid" id="visitCounts">
+        <div class="stat-card"><h3>Hoje</h3><div class="value" data-count="today">—</div></div>
+        <div class="stat-card"><h3>Total</h3><div class="value" data-count="total">—</div></div>
+        <div class="stat-card"><h3>WhatsApp pessoal</h3><div class="value" data-count="pessoal">—</div></div>
+        <div class="stat-card"><h3>WhatsApp Business</h3><div class="value" data-count="business">—</div></div>
+        <div class="stat-card"><h3>Outros e QR Code</h3><div class="value" data-count="outros">—</div></div>
+      </div>
+      <small id="visitNote">As origens mostram o total acumulado.</small>
+    </section>
     <div class="stats-grid">
       <div class="stat-card">
         <h3>🚪 Salas abertas</h3>
@@ -329,6 +341,22 @@ function loadAdminData() {
     else return showScreen('login-screen')
   }
   
+  fetch('/api/admin/visits', { headers: { 'x-admin-token': adminToken } })
+    .then(response => {
+      if (!response.ok) throw new Error()
+      return response.json()
+    })
+    .then(counts => {
+      document.querySelectorAll('[data-count]').forEach(el => {
+        el.textContent = counts[el.dataset.count].toLocaleString('pt-BR')
+      })
+      document.getElementById('visitNote').textContent = 'As origens mostram o total acumulado.'
+    })
+    .catch(() => {
+      document.querySelectorAll('[data-count]').forEach(el => { el.textContent = '—' })
+      document.getElementById('visitNote').textContent = 'Contagem indisponível. Atualize o painel para tentar novamente.'
+    })
+
   fetch('/api/admin/data', { headers: { 'x-admin-token': adminToken } })
   .then(res => {
     if (res.status === 401) {

@@ -15,6 +15,7 @@ const { canPlay, chooseOpeningTile, orientTileForSide, blockedOutcome } = requir
 
 const app = express()
 app.use(express.json())
+app.post('/api/visits', require('./src/modules/admin/visits').record)
 app.use(express.static(path.join(__dirname, 'public')))
 app.use('/api/payment', paymentRoutes)
 app.use('/api/game', gameRoutes)

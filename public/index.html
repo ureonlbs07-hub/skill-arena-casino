@@ -195,6 +195,31 @@
 
 <div class="dev-signature">Ninetten systems x <strong>Gabrial A. Lima</strong></div>
 
+<script>
+  // Uma abertura visível por origem em cada aba, com intervalo de 30 minutos.
+  function countOpening() {
+    if (document.visibilityState !== 'visible') return
+    document.removeEventListener('visibilitychange', countOpening)
+    const origin = new URLSearchParams(location.search).get('origem')
+    const source = ['pessoal', 'business'].includes(origin) ? origin : 'outros'
+    const key = 'arena-visit-' + source
+    const now = Date.now()
+    try {
+      if (now - Number(sessionStorage.getItem(key)) < 1800000) return
+      sessionStorage.setItem(key, String(now))
+    } catch {}
+    fetch('/api/visits', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source }), keepalive: true
+    }).then(response => {
+      if (!response.ok) throw new Error()
+    }).catch(() => {
+      try { sessionStorage.removeItem(key) } catch {}
+    })
+  }
+  document.addEventListener('visibilitychange', countOpening)
+  countOpening()
+</script>
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script src="/pwa.js"></script>

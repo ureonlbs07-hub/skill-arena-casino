@@ -885,7 +885,8 @@ function createDomino(v1, v2, horizontal) {
 function selectTile(index) {
   if (!myTurn) return
   const tile = hand[index]
-  if (!currentBoard.length && openingTile && (tile?.[0] !== openingTile[0] || tile?.[1] !== openingTile[1])) return
+  const requiredOpeningTile = soloGame ? openingTile?.tile : openingTile
+  if (!currentBoard.length && requiredOpeningTile && (tile?.[0] !== requiredOpeningTile[0] || tile?.[1] !== requiredOpeningTile[1])) return
   selectedTile = index
   renderHand()
   updatePlacementButtons()
@@ -893,8 +894,9 @@ function selectTile(index) {
 
 function checkMoves(board) {
   currentBoard = board || currentBoard
+  const requiredOpeningTile = soloGame ? openingTile?.tile : openingTile
   const hasMove = !currentBoard.length
-    ? (openingTile ? hand.some(tile => tile[0] === openingTile[0] && tile[1] === openingTile[1]) : hand.length > 0)
+    ? (requiredOpeningTile ? hand.some(tile => tile[0] === requiredOpeningTile[0] && tile[1] === requiredOpeningTile[1]) : hand.length > 0)
     : hand.some(tile => {
       const ends = getBoardEnds(currentBoard)
       return tile.includes(ends.left) || tile.includes(ends.right)

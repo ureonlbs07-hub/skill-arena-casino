@@ -930,6 +930,9 @@ function updatePlacementButtons() {
   byId('placeRight').classList.toggle('hidden', !canRight)
   byId('selectedTileLabel').textContent = tile ? `Peça selecionada: ${tile[0]} | ${tile[1]}` : 'Toque numa peça e escolha onde jogar'
   controls.classList.toggle('hidden', !myTurn || !tile)
+  if (myTurn && tile && window.matchMedia('(max-width: 700px)').matches) {
+    window.requestAnimationFrame(() => controls.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' }))
+  }
 }
 
 function playSelected(side) {

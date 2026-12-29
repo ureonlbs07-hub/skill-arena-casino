@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=iphone-hand-13">
+  <link rel="stylesheet" href="/styles.css?v=iphone-deck-14">
 </head>
 <body>
 
@@ -147,16 +147,18 @@
     <button class="btn-yellow hidden" id="passBtn" onclick="passTurn()">Passar a vez</button>
   </div>
   <section class="board-container" id="boardContainer" aria-label="Mesa de dominó">
-    <div class="board-heading"><span>Mesa de jogo</span><span class="board-caption" id="boardCaption">Aguardando a primeira peça</span></div>
+    <div class="board-heading">
+      <div class="board-heading-copy"><span>Mesa de jogo</span><span class="board-caption" id="boardCaption">Aguardando a primeira peça</span></div>
+      <button class="deck-card" id="buyDeckButton" onclick="buyTile()" aria-label="Comprar peça do monte">
+        <span class="deck-pile" id="deckCount">14</span><span>Monte</span>
+      </button>
+    </div>
     <div class="board-stage" id="boardStage">
       <div class="board-viewport" id="boardViewport">
         <div class="board-lane" id="boardLane">
           <div id="boardTiles" aria-live="polite"></div>
         </div>
       </div>
-      <button class="deck-card" id="buyDeckButton" onclick="buyTile()" aria-label="Comprar peça do monte">
-        <span class="deck-pile" id="deckCount">14</span><span>Monte</span>
-      </button>
       <div id="emptyTable" class="empty-table">
         <div class="empty-table-mark" aria-hidden="true">◇</div>
         <strong>A mesa está aberta</strong>

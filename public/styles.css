@@ -477,8 +477,11 @@ body { padding: 0; background: #07170f; }
 .board-viewport::-webkit-scrollbar { display: none; }
 .board-lane { display: grid; width: 100%; min-height: 100%; align-content: center; justify-content: center; padding: 8px 4px; }
 #boardTiles { min-height: 0; }
-.deck-card { position: absolute; z-index: 4; top: 10px; right: 10px; display: grid; width: 52px; min-height: 65px; justify-items: center; gap: 3px; margin: 0; padding: 5px; border: 1px solid rgba(255,255,255,.1); border-radius: 13px; color: #f5f2e9; background: rgba(7,39,43,.78); box-shadow: none; font-size: .67rem; }
-.deck-pile { width: 29px; height: 35px; border: 1px solid rgba(200,221,195,.46); border-radius: 6px; color: #f5e8c0; background: repeating-linear-gradient(135deg,#1d6147 0 4px,#277654 4px 8px); box-shadow: 2px 2px 0 #8c5740; font-size: .85rem; }
+.board-heading { flex-direction: row; align-items: center; gap: 8px; }
+.board-heading-copy { display: grid; min-width: 0; gap: 2px; }
+.board-heading-copy > span:first-child { white-space: nowrap; }
+.deck-card { position: static; z-index: auto; display: flex; width: auto; min-width: 66px; min-height: 34px; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; margin: 0; padding: 3px 7px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; color: #f5f2e9; background: rgba(7,39,43,.78); box-shadow: none; font-size: .67rem; }
+.deck-pile { width: 25px; height: 25px; border: 1px solid rgba(200,221,195,.46); border-radius: 6px; color: #f5e8c0; background: repeating-linear-gradient(135deg,#1d6147 0 4px,#277654 4px 8px); box-shadow: 2px 2px 0 #8c5740; font-size: .85rem; }
 .empty-table { z-index: 1; width: min(82%,300px); color: rgba(250,250,231,.88); }
 .empty-table-mark { width: 40px; height: 40px; border-color: rgba(240,244,221,.38); border-radius: 13px; color: #f0d38b; background: rgba(5,37,25,.2); }
 .player-bar { display: flex; min-height: 54px; flex: 0 0 auto; align-items: center; gap: 8px; padding: 5px 10px; border: 1px solid rgba(231,216,175,.16); border-radius: 14px; background: linear-gradient(110deg,#0d3340,#0a2832); box-shadow: 0 4px 12px rgba(0,0,0,.18); }

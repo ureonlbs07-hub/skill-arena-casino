@@ -781,11 +781,11 @@ body { padding: 0; background: #07170f; }
 /* Portrait phones: give the hand enough room to read and tap each domino. */
 @media (max-width: 700px) and (orientation: portrait) {
   #game-screen.active .board-container {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
   }
   #game-screen.active .board-stage {
     height: clamp(210px, 32dvh, 280px);
-    flex: 0 1 auto;
+    flex: 1 1 auto;
   }
   #game-screen.active .hand-rack {
     padding-top: 9px;

@@ -671,6 +671,8 @@ body { padding: 0; background: #07170f; }
     overscroll-behavior: none;
   }
   #game-screen.active {
+    position: fixed;
+    inset: 0;
     height: 100vh;
     height: 100dvh;
     min-height: 0;

@@ -38,10 +38,14 @@ function register() {
   const username = byId('username').value.trim()
   if (!username) return alert('Digite seu nome para continuar.')
   sessionStorage.setItem('skillArenaUsername', username)
+  localStorage.setItem('skillArenaUsername', username)
   socket.emit('register', { username, ...getStablePlayerCredentials(username) })
 }
 
 function openLogin() {
+  byId('username').value = sessionStorage.getItem('skillArenaUsername')
+    || localStorage.getItem('skillArenaUsername')
+    || ''
   showScreen('login-screen')
   byId('username').focus()
 }
@@ -226,8 +230,11 @@ function getStablePlayerCredentials(username) {
 }
 
 socket.on('connect', () => {
-  const username = sessionStorage.getItem('skillArenaUsername')
-  if (username) socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+  const username = sessionStorage.getItem('skillArenaUsername') || localStorage.getItem('skillArenaUsername')
+  if (username) {
+    sessionStorage.setItem('skillArenaUsername', username)
+    socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+  }
 })
 
 socket.on('registered', data => {

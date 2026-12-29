@@ -52,6 +52,7 @@ function startWithMode(mode) {
 }
 
 function startSoloGame() {
+  if (room) socket.emit('leaveRoom')
   pendingGameMode = null
   soloRoundToken++
   soloGame = true
@@ -301,6 +302,24 @@ function showRoomWaiting(message) {
   byId('roomCode').textContent = room
   byId('roomCodeLabel').classList.remove('hidden')
   byId('buttonContainer').replaceChildren()
+  const leaveButton = document.createElement('button')
+  leaveButton.id = 'leaveRoomButton'
+  leaveButton.className = 'btn-blue'
+  leaveButton.textContent = 'Sair da sala'
+  leaveButton.onclick = leaveRoom
+  byId('buttonContainer').append(leaveButton)
+}
+
+function leaveRoom() {
+  const leavingRoom = room
+  if (leavingRoom) socket.emit('leaveRoom', leavingRoom)
+  room = null
+  isHost = false
+  paymentData = null
+  pendingGameMode = null
+  byId('roomCodeLabel').classList.add('hidden')
+  byId('buttonContainer').replaceChildren()
+  showScreen('menu-screen')
 }
 
 socket.on('opponentJoined', data => {
@@ -382,22 +401,40 @@ function offerStartButton(message) {
   byId('roomCodeLabel').classList.toggle('hidden', !room)
   const container = byId('buttonContainer')
   container.replaceChildren()
-  if (!isHost) return
-  const button = document.createElement('button')
-  button.id = 'startBtn'
-  button.className = 'btn-green'
-  button.textContent = 'Iniciar partida'
-  button.onclick = () => {
-    button.disabled = true
-    button.textContent = 'Iniciando…'
-    socket.emit('startGame', room)
+  if (isHost) {
+    const button = document.createElement('button')
+    button.id = 'startBtn'
+    button.className = 'btn-green'
+    button.textContent = 'Iniciar partida'
+    button.onclick = () => {
+      button.disabled = true
+      button.textContent = 'Iniciando…'
+      socket.emit('startGame', room)
+    }
+    container.append(button)
   }
-  container.append(button)
+  const leaveButton = document.createElement('button')
+  leaveButton.id = 'leaveRoomButton'
+  leaveButton.className = 'btn-blue'
+  leaveButton.textContent = 'Sair da sala'
+  leaveButton.onclick = leaveRoom
+  container.append(leaveButton)
 }
 
 socket.on('readyToStart', data => {
   if (data.roomId !== room) return
   offerStartButton(isHost ? 'A mesa está completa. Você pode iniciar.' : 'Sala pronta. Aguardando o anfitrião iniciar.')
+})
+
+socket.on('roomCancelled', data => {
+  if (data.roomId !== room) return
+  room = null
+  isHost = false
+  paymentData = null
+  pendingGameMode = null
+  byId('roomCodeLabel').classList.add('hidden')
+  byId('buttonContainer').replaceChildren()
+  showScreen('menu-screen')
 })
 
 socket.on('bothPaid', data => {

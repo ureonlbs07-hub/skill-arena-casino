@@ -65,6 +65,30 @@ class GameService {
     await db.query(`UPDATE rooms SET started = TRUE, started_at = NOW() WHERE code = $1`, [code])
   }
 
+  async cancelWaitingRoom(code) {
+    await db.query(`UPDATE rooms SET ended = TRUE, ended_at = NOW() WHERE code = $1 AND started = FALSE AND ended = FALSE`, [code])
+  }
+
+  async leaveWaitingRoom(code, userId) {
+    const client = await db.getClient()
+    try {
+      await client.query('BEGIN')
+      const room = await client.query(`SELECT host_id, started, ended FROM rooms WHERE code = $1 FOR UPDATE`, [code])
+      const record = room.rows[0]
+      if (!record || record.started || record.ended || record.host_id === userId) {
+        await client.query('ROLLBACK')
+        return false
+      }
+      await client.query(`DELETE FROM room_players WHERE room_code = $1 AND user_id = $2`, [code, userId])
+      await client.query(`UPDATE rooms SET guest_id = NULL WHERE code = $1 AND guest_id = $2`, [code, userId])
+      await client.query('COMMIT')
+      return true
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {})
+      throw error
+    } finally { client.release() }
+  }
+
   async endGame(code, winnerId, winnerTeam = null) {
     await db.query(`UPDATE rooms SET ended = TRUE, ended_at = NOW(), winner_id = $1, winner_team = $2 WHERE code = $3`, [winnerId, winnerTeam, code])
   }

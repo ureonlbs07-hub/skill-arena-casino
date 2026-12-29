@@ -267,6 +267,46 @@ io.on('connection', socket => {
     } catch (error) { safeEmitError(socket, error, 'Não foi possível entrar na sala.') }
   })
 
+  socket.on('leaveRoom', async () => {
+    try {
+      const playerId = socket.data.playerId
+      const code = playerId ? socketToRoom.get(playerId) : null
+      const room = code ? rooms.get(code) : null
+      const player = room?.players.find(item => item.id === playerId)
+      if (!room || !player) {
+        if (playerId) socketToRoom.delete(playerId)
+        socket.emit('roomLeft')
+        return
+      }
+      if (room.started && !room.ended) throw new Error('A partida já começou. Use o botão de voltar ao fim da partida.')
+
+      if (player.seat === 0) {
+        await gameService.cancelWaitingRoom(code)
+        room.ended = true
+        io.to(code).emit('roomCancelled', { roomId: code })
+        room.players.forEach(item => {
+          socketToRoom.delete(item.id)
+          socketForPlayer(item.id)?.leave(code)
+        })
+        rooms.delete(code)
+      } else {
+        const removed = await gameService.leaveWaitingRoom(code, playerId)
+        if (!removed) throw new Error('Não foi possível sair desta sala. Atualize e tente novamente.')
+        room.players = room.players.filter(item => item.id !== playerId)
+        socketToRoom.delete(playerId)
+        socket.leave(code)
+        io.to(code).emit('playersChanged', {
+          roomId: code,
+          players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team, paid: item.paid })),
+          mode: room.mode,
+          maxPlayers: room.maxPlayers
+        })
+        socket.emit('roomLeft')
+      }
+      await broadcastRoomList()
+    } catch (error) { safeEmitError(socket, error, 'Não foi possível sair da sala.') }
+  })
+
   socket.on('retryPayment', async rawCode => {
     try {
       const code = String(rawCode || '').toUpperCase()

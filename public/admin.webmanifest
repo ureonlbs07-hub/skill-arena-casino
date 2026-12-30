@@ -1,0 +1,30 @@
+{
+  "id": "/admin",
+  "name": "Skill Arena Admin",
+  "short_name": "Admin Skill Arena",
+  "description": "Painel administrativo do Skill Arena.",
+  "start_url": "/admin.html",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "background_color": "#0b1510",
+  "theme_color": "#0b1510",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

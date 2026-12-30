@@ -12,3 +12,9 @@ CREATE TABLE IF NOT EXISTS solo_starts (
   round_id UUID PRIMARY KEY,
   day DATE NOT NULL
 );
+CREATE TABLE IF NOT EXISTS access_hours (
+  day DATE NOT NULL,
+  hour_of_day SMALLINT NOT NULL CHECK (hour_of_day BETWEEN 0 AND 23),
+  hits BIGINT NOT NULL,
+  PRIMARY KEY(day,hour_of_day)
+);

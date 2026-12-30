@@ -29,6 +29,10 @@ async function record(req, res) {
     INSERT INTO arena_browsers(browser_hash,last_day)
       SELECT $2::text, ${today} WHERE $2::text IS NOT NULL
     ON CONFLICT (browser_hash) DO UPDATE SET last_day=greatest(arena_browsers.last_day, excluded.last_day)
+  ), hourly AS (
+    INSERT INTO access_hours(day,hour_of_day,hits)
+    VALUES (${today},extract(hour FROM now() AT TIME ZONE 'America/Sao_Paulo'),1)
+    ON CONFLICT(day,hour_of_day) DO UPDATE SET hits=access_hours.hits+1
   ) INSERT INTO site_visits(day, source, hits) VALUES (${today}, $1, 1)
     ON CONFLICT (day, source) DO UPDATE SET hits = site_visits.hits + 1`, [source,hash])
   res.sendStatus(204)
@@ -83,6 +87,19 @@ async function summary(req, res) {
   }
   counts.accounts = counts.googleAccounts + counts.passwordAccounts
   counts.accountsToday = counts.googleAccountsToday + counts.passwordAccountsToday
+  const history = await db.query(`
+    SELECT to_char(${today}-n,'DD/MM/YYYY') AS day,
+      coalesce(sum(hits) FILTER (WHERE source='pessoal'),0)::float8 AS pessoal,
+      coalesce(sum(hits) FILTER (WHERE source='business'),0)::float8 AS business,
+      coalesce(sum(hits) FILTER (WHERE source='outros'),0)::float8 AS outros,
+      coalesce(sum(hits),0)::float8 AS total
+    FROM generate_series(0,29) AS days(n)
+    LEFT JOIN site_visits v ON v.day=${today}-n
+    GROUP BY n ORDER BY n`)
+  counts.daily = history.rows
+  counts.hourly = (await db.query(`
+    SELECT hour_of_day AS hour,hits::float8 AS total FROM access_hours
+    WHERE day=${today} ORDER BY hour_of_day DESC`)).rows
   res.set('Cache-Control', 'no-store').json(counts)
 }
 

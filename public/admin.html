@@ -61,6 +61,13 @@
     .activity thead,.activity tbody tr:last-child {color:#ffd700}
     #activityTitle ~ p {font-size:.9rem;line-height:1.5;color:#ccc;margin:6px 0}
     @media(max-width:480px){.activity {font-size:13px}.activity th,.activity td {padding:10px 3px}}
+    #accessLog {margin:20px 0;padding:16px;border:1px solid #ffffff26;border-radius:14px;background:#0002}
+    #accessLog select {padding:9px;background:#182332;color:white;border:1px solid #ffffff50;border-radius:8px;max-width:100%}
+    #accessLog .scroll {overflow:auto;max-height:340px}
+    #accessLog table {margin:0;min-width:420px}
+    #accessLog thead th {position:sticky;top:0;background:#182332}
+    #accessLog p {margin:12px 0;line-height:1.5}
+    #accessLog summary {cursor:pointer;font-weight:bold}
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
@@ -255,6 +262,17 @@
         <div class="stat-card"><h3>WhatsApp Business</h3><div class="value" data-count="business">—</div></div>
         <div class="stat-card"><h3>Outros e QR Code</h3><div class="value" data-count="outros">—</div></div>
       </div>
+      <details id="accessLog" open>
+        <summary>Histórico de acessos</summary>
+        <p><label>Período <select id="accessPeriod">
+          <option value="7">Últimos 7 dias</option>
+          <option value="30">Últimos 30 dias</option>
+          <option value="1">Hoje por hora</option>
+        </select></label></p>
+        <p id="accessInfo" aria-live="polite">Carregando…</p>
+        <div class="scroll"><table class="activity" aria-label="Aberturas por período"><thead id="accessHead"></thead><tbody id="accessBody"></tbody></table></div>
+        <small>Os períodos incluem hoje. Zero indica ausência de registros. As horas mostram apenas intervalos com registros desde a versão 25.</small>
+      </details>
       <small id="visitNote">As origens mostram o total acumulado.</small>
     </section>
     <div class="stats-grid">
@@ -358,6 +376,38 @@ function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char])
 }
 
+let accessHistory
+function renderAccess() {
+  const period = Number(document.getElementById('accessPeriod').value)
+  const info = document.getElementById('accessInfo')
+  const head = document.getElementById('accessHead')
+  const body = document.getElementById('accessBody')
+  head.replaceChildren()
+  body.replaceChildren()
+  if (!accessHistory) {
+    info.textContent = 'Histórico indisponível.'
+    return
+  }
+  const hourly = period === 1
+  const rows = hourly ? accessHistory.hourly : accessHistory.daily.slice(0,period)
+  const total = rows.reduce((sum,r)=>sum+r.total,0)
+  info.textContent = total.toLocaleString('pt-BR') + (hourly ? ' aberturas com hora registrada hoje' : ' aberturas no período')
+  function addRow(section,values,tag) {
+    const tr = document.createElement('tr')
+    for (const value of values) {
+      const cell = document.createElement(tag)
+      cell.textContent = value.toLocaleString('pt-BR')
+      tr.appendChild(cell)
+    }
+    section.appendChild(tr)
+  }
+  addRow(head,hourly ? ['Hora · Brasília','Aberturas'] : ['Dia','Pessoal','Business','Outros','Total'],'th')
+  for (const r of rows) {
+    addRow(body,hourly ? [String(r.hour).padStart(2,'0')+'h',r.total] : [r.day,r.pessoal,r.business,r.outros,r.total],'td')
+  }
+}
+document.getElementById('accessPeriod').addEventListener('change',renderAccess)
+
 function loadAdminData() {
   if (!adminToken) {
     const saved = localStorage.getItem('adminToken')
@@ -371,12 +421,16 @@ function loadAdminData() {
       return response.json()
     })
     .then(counts => {
+      accessHistory = counts
+      renderAccess()
       document.querySelectorAll('[data-count]').forEach(el => {
         el.textContent = counts[el.dataset.count].toLocaleString('pt-BR')
       })
       document.getElementById('visitNote').textContent = 'As origens mostram o total acumulado.'
     })
     .catch(() => {
+      accessHistory = null
+      renderAccess()
       document.querySelectorAll('[data-count]').forEach(el => { el.textContent = '—' })
       document.getElementById('visitNote').textContent = 'Contagem indisponível. Atualize o painel para tentar novamente.'
     })

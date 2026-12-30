@@ -13,27 +13,31 @@ const gameRoutes = require('./src/modules/game/game.routes')
 const { generateDeck } = require('./src/utils/helpers')
 const { canPlay, chooseOpeningTile, orientTileForSide, blockedOutcome } = require('./src/modules/game/game.rules')
 
+const accounts = require('./src/modules/game/accounts')
 const app = express()
+if (process.env.RENDER) app.set('trust proxy', 1)
+const server = http.createServer(app)
+const io = new Server(server)
+io.use(accounts.authenticate)
 app.use(express.json())
 app.post('/api/visits', require('./src/modules/admin/visits').record)
 app.use(express.static(path.join(__dirname, 'public')))
 app.use('/api/payment', paymentRoutes)
-app.use('/api/game', gameRoutes)
+app.use('/api/player', accounts.routes(io))
+app.use('/api/game', accounts.requirePlayer, gameRoutes)
 app.use('/api/admin', adminRoutes)
 app.use((error, req, res, next) => {
   console.error('Request error:', error)
   res.status(error.status || 500).json({ success: false, error: error.status ? error.message : 'Erro interno do servidor' })
 })
 
-const server = http.createServer(app)
-const io = new Server(server)
 global.io = io
 
 const rooms = new Map()
 const users = new Map()
 const socketToRoom = new Map()
 const playerSockets = new Map()
-const playerReconnectTokens = new Map()
+
 const RECONNECT_GRACE_MS = Number(process.env.RECONNECT_GRACE_MS || 60_000)
 
 function socketForPlayer(playerId) {
@@ -158,55 +162,42 @@ function sendGameStart(socket, room, player) {
 }
 
 io.on('connection', socket => {
-  socket.on('register', async payload => {
-    try {
-      const name = String(payload?.username || '').trim().slice(0, 32)
-      if (!name) return socket.emit('error', { message: 'Digite seu nome para continuar.' })
-      const playerId = String(payload?.playerId || '')
-      const reconnectToken = String(payload?.reconnectToken || '')
-      if (!/^[a-zA-Z0-9_-]{20,50}$/.test(playerId)) throw new Error('Não foi possível identificar esta sessão. Atualize a página e tente novamente.')
-      if (!/^[a-zA-Z0-9_-]{20,50}$/.test(reconnectToken)) throw new Error('Não foi possível validar esta sessão. Atualize a página e tente novamente.')
-      const knownReconnectToken = playerReconnectTokens.get(playerId)
-      if (knownReconnectToken && knownReconnectToken !== reconnectToken) throw new Error('Esta sessão não corresponde ao jogador da sala.')
-      const previousSocketId = playerSockets.get(playerId)
-      const user = await gameService.registerUser(playerId, name)
-      playerReconnectTokens.set(playerId, reconnectToken)
-      socket.data.playerId = playerId
-      users.set(playerId, user)
-      playerSockets.set(playerId, socket.id)
-      if (previousSocketId && previousSocketId !== socket.id) io.sockets.sockets.get(previousSocketId)?.disconnect(true)
-      socket.emit('registered', { id: playerId, username: user.username })
-      const code = socketToRoom.get(playerId)
-      const room = code ? rooms.get(code) : null
-      const player = room?.players.find(item => item.id === playerId)
-      if (room?.ended && room.interruptedPlayerId === playerId) {
-        socket.emit('gameInterrupted', { roomId: room.code, message: 'Você não voltou dentro do prazo. A partida foi interrompida.' })
-        room.interruptedPlayerId = null
-        socketToRoom.delete(playerId)
-      }
-      if (room && player && !room.ended) {
-        socket.join(room.code)
-        if (room.paused && room.disconnectedPlayerId === playerId) {
-          clearTimeout(room.reconnectTimer)
-          room.reconnectTimer = null
-          room.paused = false
-          room.disconnectedPlayerId = null
-          room.reconnectDeadline = null
-          io.to(room.code).emit('connectionRestored', { roomId: room.code, username: user.username })
-        }
-        if (room.started) sendGameStart(socket, room, player)
-        else socket.emit('roomJoined', { code: room.code, mode: room.mode, maxPlayers: room.maxPlayers, seat: player.seat, bettingEnabled: room.bettingEnabled, entryFee: room.entryFee, reconnected: true })
-        if (room.started) emitState(room)
-        else io.to(room.code).emit('playersChanged', { roomId: room.code, players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team, paid: item.paid })), mode: room.mode, maxPlayers: room.maxPlayers })
-      }
-      await broadcastRoomList()
-    } catch (error) { safeEmitError(socket, error, 'Não foi possível entrar.') }
-  })
+  const {playerId, user} = socket.data
+  const previousSocketId = playerSockets.get(playerId)
+  users.set(playerId, user)
+  playerSockets.set(playerId, socket.id)
+  if (previousSocketId && previousSocketId !== socket.id) io.sockets.sockets.get(previousSocketId)?.disconnect(true)
+  const code = socketToRoom.get(playerId)
+  const room = code ? rooms.get(code) : null
+  socket.emit('registered', { id: playerId, username: user.username, resuming: !!room && !room.ended })
+  const player = room?.players.find(item => item.id === playerId)
+  if (room?.ended && room.interruptedPlayerId === playerId) {
+    socket.emit('gameInterrupted', { roomId: room.code, message: 'Você não voltou dentro do prazo. A partida foi interrompida.' })
+    room.interruptedPlayerId = null
+    socketToRoom.delete(playerId)
+  }
+  if (room && player && !room.ended) {
+    socket.join(room.code)
+    if (room.paused && room.disconnectedPlayerId === playerId) {
+      clearTimeout(room.reconnectTimer)
+      room.reconnectTimer = null
+      room.paused = false
+      room.disconnectedPlayerId = null
+      room.reconnectDeadline = null
+      io.to(room.code).emit('connectionRestored', { roomId: room.code, username: user.username })
+    }
+    if (room.started) sendGameStart(socket, room, player)
+    else socket.emit('roomJoined', { code: room.code, mode: room.mode, maxPlayers: room.maxPlayers, seat: player.seat, bettingEnabled: room.bettingEnabled, entryFee: room.entryFee, reconnected: true })
+    if (!room.started && !room.bettingEnabled && room.players.length === room.maxPlayers) socket.emit('readyToStart', {roomId: room.code})
+    if (room.started) emitState(room)
+    else io.to(room.code).emit('playersChanged', { roomId: room.code, players: room.players.map(item => ({ id: item.id, username: users.get(item.id)?.username || 'Jogador', seat: item.seat, team: item.team, paid: item.paid })), mode: room.mode, maxPlayers: room.maxPlayers })
+  }
+  broadcastRoomList()
 
   socket.on('createRoom', async payload => {
     try {
       const playerId = socket.data.playerId
-      if (!playerId || !users.has(playerId)) throw new Error('Faça seu cadastro antes de criar uma sala.')
+      if (socketToRoom.has(playerId)) throw new Error('Saia da sala atual antes de criar outra.')
       const config = await paymentService.getPaymentConfig()
       if (config.enabled && !process.env.PIX_KEY) throw new Error('O PIX não está configurado. Avise o administrador.')
       const mode = payload?.mode === 'duplas' ? 'duplas' : 'x1'
@@ -231,7 +222,7 @@ io.on('connection', socket => {
   socket.on('joinRoom', async rawCode => {
     try {
       const playerId = socket.data.playerId
-      if (!playerId || !users.has(playerId)) throw new Error('Faça seu cadastro antes de entrar em uma sala.')
+      if (socketToRoom.has(playerId)) throw new Error('Saia da sala atual antes de entrar em outra.')
       const code = String(rawCode || '').trim().toUpperCase()
       const record = await gameService.getRoom(code)
       if (!record || record.started || record.ended) throw new Error('Sala indisponível.')

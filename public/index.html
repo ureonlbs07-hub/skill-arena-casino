@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=iphone-deck-14">
+  <link rel="stylesheet" href="/styles.css?v=arena-21">
 </head>
 <body>
 
@@ -38,8 +38,8 @@
       <h1 id="home-title">Uma boa partida<br>começa <em>na mesa.</em></h1>
       <p>Reúna os amigos, escolha seu formato e mostre quem manda no dominó.</p>
       <div class="hero-actions">
-        <button class="home-primary" type="button" onclick="openLogin()">Encontrar uma partida <span aria-hidden="true">→</span></button>
-        <span class="hero-note"><span aria-hidden="true">♟</span> Entre com amigos ou conheça novos jogadores</span>
+        <button class="home-primary" type="button" onclick="startSoloGame()">Jogar contra a máquina <span aria-hidden="true">→</span></button>
+        <span class="hero-note"><span aria-hidden="true">♟</span> Solo sem cadastro · Conta para jogar online</span>
       </div>
     </div>
     <div class="hero-art" aria-label="Peças de dominó sobre uma mesa verde">
@@ -75,24 +75,32 @@
 
   <section class="home-join" aria-label="Entrar em uma sala existente">
     <div class="join-copy"><span class="join-icon" aria-hidden="true">⌁</span><div><strong>Já tem um convite?</strong><span>Use o código da sala para chegar direto à mesa.</span></div></div>
-    <button type="button" class="join-button" onclick="openLogin()">Entrar com código <span aria-hidden="true">→</span></button>
+    <button type="button" class="join-button" onclick="openLogin('code')">Entrar com código <span aria-hidden="true">→</span></button>
   </section>
   <footer class="home-footer"><span>SKILL ARENA <i>·</i> DOMINÓ</span><span>Feito para jogar junto.</span></footer>
 </main>
 
 <div id="login-screen" class="screen">
-  <div class="card">
-    <button type="button" class="back-home" onclick="showScreen('home-screen')">← Voltar à home</button>
-    <h1>🎲 Dominó</h1>
-    <label for="username">Seu nome</label>
-    <input id="username" autocomplete="nickname" maxlength="32" placeholder="Seu nome">
-    <button class="btn-green" onclick="register()">Continuar</button>
-  </div>
+  <form class="card" id="playerForm" method="post">
+    <button type="button" class="back-home" onclick="goHome()">← Voltar ao início</button>
+    <h1 id="authTitle">Jogar online</h1>
+    <p id="authPurpose">Entre para jogar X1 ou em duplas.</p>
+    <label for="username">Apelido público</label>
+    <input id="username" name="username" required autocomplete="username" minlength="3" maxlength="24" placeholder="Seu apelido">
+    <label for="password">Senha</label>
+    <input id="password" name="password" required type="password" minlength="8" autocomplete="current-password" placeholder="Pelo menos 8 caracteres">
+    <p id="authStatus" role="status"></p>
+    <button id="authSubmit" class="btn-green" type="submit">Entrar</button>
+    <button id="authToggle" class="btn-blue" type="button" onclick="setSignup(!signingUp)">Criar conta</button>
+    <button type="button" class="back-home" onclick="startSoloGame()">Jogar solo sem cadastro</button>
+  </form>
 </div>
 
 <div id="menu-screen" class="screen">
   <div class="card">
-    <button type="button" class="back-home" onclick="showScreen('home-screen')">← Voltar à home</button>
+    <button type="button" class="back-home" onclick="goHome()">← Voltar ao início</button>
+    <button class="back-home" onclick="logoutPlayer()">Sair da conta</button>
+    <p id="playerName"></p>
     <h1>🎲 Dominó</h1>
     <p>Escolha o formato da partida</p>
     <button class="btn-yellow" onclick="startSoloGame()">Jogar solo · contra a máquina</button>
@@ -189,7 +197,11 @@
         <button id="placeRight" class="btn-blue hidden" onclick="playSelected('right')">Jogar à direita</button>
       </div>
     </div>
-    <div class="hand" id="hand"></div>
+    <div id="rackStrip">
+      <button type="button" class="rackArrow" id="rackBack" aria-label="Peças anteriores" onclick="scrollRack(-1)">‹</button>
+      <div class="hand" id="hand" role="group" aria-label="Suas peças"></div>
+      <button type="button" class="rackArrow" id="rackNext" aria-label="Próximas peças" onclick="scrollRack(1)">›</button>
+    </div>
   </section>
 </div>
 
@@ -223,6 +235,6 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script src="/pwa.js"></script>
-<script src="/app.js?v=mobile-ux-12"></script>
+<script src="/app.js?v=arena-21"></script>
 </body>
 </html>

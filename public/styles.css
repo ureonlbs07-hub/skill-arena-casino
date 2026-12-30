@@ -818,3 +818,35 @@ body { padding: 0; background: #07170f; }
   border-color: rgba(240,207,121,.95);
   box-shadow: inset 0 0 0 5px rgba(8,50,30,.22), inset 0 0 38px rgba(4,32,19,.28), 0 0 0 3px rgba(240,207,121,.36), 0 10px 25px rgba(0,0,0,.32);
 }
+
+#playerForm { display: grid; gap: 6px; }
+#playerForm input { font-size: 16px; }
+#authStatus { color: var(--gold-bright); font-size: .88rem; min-height: 1.4em; }
+#authPurpose, #playerName { color: var(--muted); text-align: center; }
+#playerForm button:disabled { opacity: .6; cursor: wait; }
+.hand-rack, #rackStrip { min-width: 0; }
+#rackStrip { display:flex; align-items:center; width:100%; }
+#game-screen.active #hand {
+  flex: 1 1 0; min-width: 0; justify-content: flex-start;
+  padding: 12px 9px 6px; overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain; scroll-padding-inline: 9px;
+}
+#hand > :first-child { margin-inline-start: auto; }
+#hand > :last-child { margin-inline-end: auto; }
+#game-screen.active #hand .domino { flex-shrink: 0; }
+#game-screen.active #hand .domino.selected { transform: translateY(-5px); }
+#rackStrip.overflowing #hand .domino { touch-action: pan-x; }
+#rackStrip .rackArrow {
+  display:none; flex:0 0 30px; width:30px; height:52px; padding:0; margin:0;
+  background:transparent; border:none; color:#ffdf93; font-size:30px;
+}
+#rackStrip.overflowing .rackArrow { display:block; }
+#rackStrip .rackArrow:disabled { opacity:.26; cursor:default; }
+@media (orientation:landscape) and (max-height:500px) {
+  #game-screen.active { grid-template-rows: 40px 47px 30px 40px minmax(0,1fr); }
+  #game-screen.active .hand-rack { display:flex; flex-direction:column; justify-content:center; }
+  #game-screen.active .hand-rack:has(#placementControls:not(.hidden)) .board-label-row,
+  #game-screen.active #selectedTileLabel { display:none; }
+  #game-screen.active #hand { padding-block:10px 4px; }
+  #game-screen.active #hand .domino { width:32px; height:60px; flex-basis:32px; }
+}

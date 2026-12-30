@@ -1,4 +1,4 @@
-const socket = io()
+const socket = io({ autoConnect: false, timeout: 10000 })
 let room = null
 let myId = null
 let isHost = false
@@ -34,30 +34,95 @@ const showScreen = id => {
   }
 }
 
-function register() {
-  const username = byId('username').value.trim()
-  if (!username) return alert('Digite seu nome para continuar.')
-  sessionStorage.setItem('skillArenaUsername', username)
-  localStorage.setItem('skillArenaUsername', username)
-  socket.emit('register', { username, ...getStablePlayerCredentials(username) })
+let signingUp = false
+let onlineReady = false
+let pendingCode = null
+let authAttempt = 0
+
+function setSignup(value) {
+  signingUp = value
+  byId('authTitle').textContent = value ? 'Criar conta' : 'Jogar online'
+  byId('authSubmit').textContent = value ? 'Criar conta e jogar' : 'Entrar'
+  byId('authToggle').textContent = value ? 'Já tenho conta' : 'Criar conta'
+  byId('password').autocomplete = value ? 'new-password' : 'current-password'
+  byId('password').value = ''
+  byId('authStatus').textContent = ''
 }
 
-function openLogin() {
-  byId('username').value = sessionStorage.getItem('skillArenaUsername')
-    || localStorage.getItem('skillArenaUsername')
-    || ''
-  showScreen('login-screen')
-  byId('username').focus()
+function resetOnline() {
+  authAttempt++
+  pendingCode = pendingGameMode = null
+  onlineReady = false
+  socket.disconnect()
+  byId('password').value = ''
+  byId('authSubmit').disabled = byId('authToggle').disabled = false
+  try { sessionStorage.removeItem('arenaOnline') } catch {}
 }
 
-function startWithMode(mode) {
+function goHome() {
+  resetOnline()
+  showScreen('home-screen')
+}
+
+let loggingOut = false
+async function logoutPlayer() {
+  if (loggingOut) return
+  loggingOut = true
+  try {
+    const res = await fetch('/api/player/logout', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+    if (!res.ok) throw new Error()
+    byId('username').value = ''
+    goHome()
+  } catch { alert('Não foi possível sair da conta. Confira sua conexão.') }
+  finally { loggingOut = false }
+}
+
+function openLogin(mode = null, code = null) {
   pendingGameMode = mode
-  openLogin()
+  pendingCode = code
+  setSignup(false)
+  byId('authPurpose').textContent = mode === 'code' ? 'Entre para usar seu convite.' :
+    mode ? 'Entre para criar uma sala de ' + (mode === 'duplas' ? 'duplas.' : 'X1.') : 'Entre para jogar X1 ou em duplas.'
+  showScreen('login-screen')
+  if (onlineReady && socket.connected) return enterLobby()
+  byId('authStatus').textContent = 'Verificando sua sessão…'
+  byId('authSubmit').disabled = byId('authToggle').disabled = true
+  socket.connect()
 }
+
+function startWithMode(mode) { openLogin(mode) }
+
+byId('playerForm').addEventListener('submit', async event => {
+  event.preventDefault()
+  if (byId('authSubmit').disabled) return
+  const attempt = ++authAttempt
+  const username = byId('username').value.trim()
+  const password = byId('password').value
+  byId('authStatus').textContent = 'Conectando…'
+  byId('authSubmit').disabled = byId('authToggle').disabled = true
+  try {
+    const res = await fetch('/api/player/' + (signingUp ? 'signup' : 'login'), {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({username,password}),
+      signal: AbortSignal.timeout(15000)
+    })
+    if (attempt !== authAttempt) return
+    if (!res.ok) {
+      const data = await res.json()
+      byId('authStatus').textContent = data.error || 'Tente novamente.'
+      byId('authSubmit').disabled = byId('authToggle').disabled = false
+      return
+    }
+    byId('password').value = ''
+    socket.connect()
+  } catch {
+    if (attempt !== authAttempt) return
+    byId('authStatus').textContent = 'Confira sua conexão e tente novamente.'
+    byId('authSubmit').disabled = byId('authToggle').disabled = false
+  }
+})
 
 function startSoloGame() {
-  if (room) socket.emit('leaveRoom')
-  pendingGameMode = null
+  resetOnline()
   soloRoundToken++
   soloGame = true
   room = null
@@ -218,42 +283,64 @@ function finishSoloBlocked() {
   finishSoloGame(humanScore === machineScore ? null : humanScore < machineScore ? 'solo-human' : 'solo-machine', humanScore === machineScore)
 }
 
-function getStablePlayerCredentials(username) {
-  const key = `skillArenaPlayer:${username.trim().toLocaleLowerCase('pt-BR')}`
-  let credentials
-  try { credentials = JSON.parse(localStorage.getItem(key) || 'null') } catch (_) { credentials = null }
-  if (!credentials?.playerId || !credentials?.reconnectToken) {
-    credentials = { playerId: crypto.randomUUID(), reconnectToken: crypto.randomUUID() }
-    localStorage.setItem(key, JSON.stringify(credentials))
+socket.on('disconnect', reason => {
+  onlineReady = false
+  if (reason === 'io server disconnect' && !loggingOut && !soloGame) {
+    goHome()
+    alert('Sua sessão foi encerrada. Entre novamente para jogar online.')
   }
-  return credentials
-}
+})
 
-socket.on('connect', () => {
-  const username = sessionStorage.getItem('skillArenaUsername') || localStorage.getItem('skillArenaUsername')
-  if (username) {
-    sessionStorage.setItem('skillArenaUsername', username)
-    socket.emit('register', { username, ...getStablePlayerCredentials(username) })
-  }
+socket.on('connect_error', error => {
+  if (soloGame) return
+  if (socket.active && room) return
+  socket.disconnect()
+  showScreen('login-screen')
+  byId('authSubmit').disabled = byId('authToggle').disabled = false
+  byId('authStatus').textContent = error.message === 'LOGIN_REQUIRED'
+    ? 'Primeira vez? Crie uma conta para jogar online.' : 'Sem conexão com a mesa. Tente novamente ou jogue solo.'
 })
 
 socket.on('registered', data => {
   if (soloGame) return
+  onlineReady = true
   myId = data.id
-  if (pendingGameMode) {
-    const mode = pendingGameMode
-    pendingGameMode = null
-    createRoom(mode)
-  } else {
-    showScreen('menu-screen')
+  byId('playerName').textContent = 'Jogando como ' + data.username
+  byId('authSubmit').disabled = byId('authToggle').disabled = false
+  try { sessionStorage.setItem('arenaOnline','1') } catch {}
+  if (data.resuming) {
+    pendingGameMode = pendingCode = null
+    return
   }
+  room = null
+  enterLobby()
 })
 
-function createRoom(mode = 'x1') { socket.emit('createRoom', { mode }) }
+function enterLobby() {
+  const mode = pendingGameMode
+  const code = pendingCode
+  pendingGameMode = pendingCode = null
+  showScreen('menu-screen')
+  if (mode === 'code') {
+    if (code) joinRoom(code)
+    else byId('roomCodeInput').focus()
+  } else if (mode) createRoom(mode)
+}
+
+function createRoom(mode = 'x1') {
+  if (!socket.connected || !onlineReady) return openLogin(mode)
+  socket.emit('createRoom', { mode })
+}
+
+function joinRoom(code) {
+  if (!socket.connected || !onlineReady) return openLogin('code', code)
+  socket.emit('joinRoom', code)
+}
+
 function joinByCode() {
   const code = byId('roomCodeInput').value.trim().toUpperCase()
   if (!code) return alert('Digite o código da sala.')
-  socket.emit('joinRoom', code)
+  joinRoom(code)
 }
 
 socket.on('roomCreated', data => {
@@ -265,7 +352,7 @@ socket.on('roomCreated', data => {
 
 socket.on('roomJoined', data => {
   room = data.code
-  isHost = false
+  isHost = data.seat === 0
   gameMode = data.mode || 'x1'
   showRoomWaiting(`Você entrou na sala ${gameMode === 'duplas' ? 'de duplas' : 'X1'}. Aguarde os jogadores e a liberação da partida.`)
 })
@@ -297,7 +384,7 @@ socket.on('roomList', rooms => {
     button.className = 'btn-blue'
     button.style.cssText = 'width:auto;padding:5px 10px'
     button.textContent = 'Entrar'
-    button.onclick = () => socket.emit('joinRoom', item.code)
+    button.onclick = () => joinRoom(item.code)
     li.append(label, button)
     list.append(li)
   })
@@ -518,7 +605,7 @@ socket.on('tileBought', data => {
   const oldLength = hand.length
   hand = data.hand || hand
   deck = data.deckCount ?? deck
-  renderHand()
+  renderHand(true)
   animateHandDeal(oldLength, hand.length)
   setCount('myCount', hand.length)
   setCount('deckCount', deck)
@@ -643,9 +730,28 @@ function sameBoard(a, b) {
     && a.every((tile, index) => tile[0] === b[index]?.[0] && tile[1] === b[index]?.[1])
 }
 
-function renderHand() {
+const rack = byId('hand')
+const strip = byId('rackStrip')
+function updateRack() {
+  if (!rack.clientWidth) return
+  const first = rack.firstElementChild
+  const gap = parseFloat(getComputedStyle(rack).columnGap) || 0
+  const needed = hand.length * ((first?.offsetWidth || 0) + gap) - gap + 18
+  strip.classList.toggle('overflowing', needed > strip.clientWidth)
+  byId('rackBack').disabled = rack.scrollLeft <= 1
+  byId('rackNext').disabled = rack.scrollLeft + rack.clientWidth >= rack.scrollWidth - 1
+}
+function scrollRack(direction) {
+  rack.scrollBy({left: direction * rack.clientWidth * .8, behavior: prefersReducedMotion() ? 'auto' : 'smooth'})
+}
+rack.addEventListener('scroll', updateRack, {passive:true})
+new ResizeObserver(updateRack).observe(strip)
+
+function renderHand(revealLast = false) {
   const root = byId('hand')
+  const previous = root.scrollLeft
   root.replaceChildren()
+  strip.classList.remove('overflowing')
   if (!hand.length) {
     const empty = document.createElement('p')
     empty.textContent = 'Sua mão está vazia'
@@ -670,6 +776,17 @@ function renderHand() {
     }
     root.append(element)
   })
+  updateRack()
+  root.scrollLeft = previous
+  if (revealLast) {
+    root.scrollTo({ left: root.scrollWidth, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  } else if (selectedTile != null) {
+    const tile = root.children[selectedTile]?.getBoundingClientRect()
+    const bounds = root.getBoundingClientRect()
+    if (tile && tile.left < bounds.left + 8) root.scrollLeft += tile.left - bounds.left - 8
+    if (tile && tile.right > bounds.right - 8) root.scrollLeft += tile.right - bounds.right + 8
+  }
+  updateRack()
   if (isCompactGameViewport() && byId('game-screen').classList.contains('active')) {
     window.requestAnimationFrame(() => {
       document.body.scrollTop = 0
@@ -1025,7 +1142,7 @@ function finishTileDrag(event) {
   drag.element.classList.remove('dragging')
   drag.ghost?.remove()
   byId('boardStage')?.classList.remove('drop-target')
-  if (!drag.moved) return
+  if (!drag.moved || event.type === 'pointercancel') return
   suppressTileClickUntil = performance.now() + 450
 
   const tile = hand[drag.index]
@@ -1088,6 +1205,12 @@ document.addEventListener('pointermove', event => {
   const drag = activeTileDrag
   if (!drag || event.pointerId !== drag.pointerId) return
   if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 9) return
+  if (!drag.moved && event.pointerType !== 'mouse' && strip.classList.contains('overflowing')
+      && Math.abs(event.clientX - drag.startX) > Math.abs(event.clientY - drag.startY)) {
+    activeTileDrag = null
+    suppressTileClickUntil = performance.now() + 350
+    return
+  }
   if (!drag.moved) {
     drag.moved = true
     drag.element.classList.add('dragging')
@@ -1129,7 +1252,7 @@ function buyTile() {
     hand.push(soloStock.pop())
     deck = soloStock.length
     byId('handHint').textContent = 'Sua vez · toque numa peça que encaixe'
-    renderHand()
+    renderHand(true)
     setCount('myCount', hand.length)
     setCount('deckCount', deck)
     checkMoves(currentBoard)
@@ -1150,9 +1273,9 @@ function passTurn() {
   if (room) socket.emit('passTurn', { code: room })
 }
 
-document.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && byId('login-screen').classList.contains('active')) register()
-})
+try {
+  if (sessionStorage.getItem('arenaOnline')) openLogin()
+} catch {}
 
 let boardResizeTimer
 window.addEventListener('resize', () => {

@@ -1,3 +1,4 @@
+SELECT pg_advisory_xact_lock(494627, 23);
 CREATE TABLE IF NOT EXISTS player_accounts (
   player_id VARCHAR(50) PRIMARY KEY REFERENCES users(id),
   handle TEXT UNIQUE NOT NULL,
@@ -9,3 +10,7 @@ CREATE TABLE IF NOT EXISTS player_sessions (
   expires_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS player_sessions_expiry ON player_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS google_players (
+  subject TEXT PRIMARY KEY,
+  player_id VARCHAR(50) UNIQUE NOT NULL REFERENCES users(id)
+);

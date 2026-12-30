@@ -94,15 +94,44 @@ function startWithMode(mode) { openLogin(mode) }
 
 byId('playerForm').addEventListener('submit', async event => {
   event.preventDefault()
-  if (byId('authSubmit').disabled) return
+  submitLogin(signingUp ? 'signup' : 'login', {
+    username: byId('username').value.trim(), password: byId('password').value
+  })
+})
+
+let googleLoading = false
+async function loadGoogleLogin() {
+  if (googleLoading) return
+  googleLoading = true
+  try {
+    const {clientId} = await (await fetch('/api/player/google/config')).json()
+    await new Promise((resolve,reject) => {
+      const script = document.createElement('script')
+      script.src = 'https://accounts.google.com/gsi/client?hl=pt-BR'
+      script.onload = resolve
+      script.onerror = reject
+      document.head.appendChild(script)
+    })
+    const identity = window.google.accounts.id
+    identity.initialize({client_id:clientId, auto_select:false,
+      callback:({credential})=>submitLogin('google',{credential})})
+    byId('googleLogin').hidden = false
+    identity.renderButton(byId('googleButton'),{theme:'outline',size:'large',
+      shape:'pill',text:'continue_with',locale:'pt_BR',width:Math.min(340,byId('googleLogin').clientWidth || 240)})
+  } catch {
+    googleLoading = false
+    byId('googleLogin').hidden = true
+  }
+}
+
+async function submitLogin(action,body) {
+  if (byId('authSubmit').disabled || !byId('login-screen').classList.contains('active')) return
   const attempt = ++authAttempt
-  const username = byId('username').value.trim()
-  const password = byId('password').value
   byId('authStatus').textContent = 'Conectando…'
   byId('authSubmit').disabled = byId('authToggle').disabled = true
   try {
-    const res = await fetch('/api/player/' + (signingUp ? 'signup' : 'login'), {
-      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({username,password}),
+    const res = await fetch('/api/player/' + action, {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body),
       signal: AbortSignal.timeout(15000)
     })
     if (attempt !== authAttempt) return
@@ -119,7 +148,7 @@ byId('playerForm').addEventListener('submit', async event => {
     byId('authStatus').textContent = 'Confira sua conexão e tente novamente.'
     byId('authSubmit').disabled = byId('authToggle').disabled = false
   }
-})
+}
 
 function startSoloGame() {
   resetOnline()
@@ -300,6 +329,7 @@ socket.on('connect_error', error => {
   socket.disconnect()
   showScreen('login-screen')
   byId('authSubmit').disabled = byId('authToggle').disabled = false
+  loadGoogleLogin()
   byId('authStatus').textContent = error.message === 'LOGIN_REQUIRED'
     ? 'Primeira vez? Crie uma conta para jogar online.' : 'Sem conexão com a mesa. Tente novamente ou jogue solo.'
 })

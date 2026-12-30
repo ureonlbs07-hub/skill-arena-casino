@@ -850,3 +850,8 @@ body { padding: 0; background: #07170f; }
   #game-screen.active #hand { padding-block:10px 4px; }
   #game-screen.active #hand .domino { width:32px; height:60px; flex-basis:32px; }
 }
+.home-footer a, #googleLogin a {color:inherit;text-decoration:underline}
+#googleLogin {min-width:0;text-align:center;color:#ced9cf;font-size:14px}
+#googleButton {display:flex;justify-content:center;margin:8px 0}
+#googleLogin small {display:block;line-height:1.45;margin:8px auto 12px;max-width:340px}
+#playerForm {grid-template-columns:minmax(0,1fr)}

@@ -13,7 +13,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=arena-22">
+  <link rel="stylesheet" href="/styles.css?v=arena-23">
 </head>
 <body>
 
@@ -77,7 +77,7 @@
     <div class="join-copy"><span class="join-icon" aria-hidden="true">⌁</span><div><strong>Já tem um convite?</strong><span>Use o código da sala para chegar direto à mesa.</span></div></div>
     <button type="button" class="join-button" onclick="openLogin('code')">Entrar com código <span aria-hidden="true">→</span></button>
   </section>
-  <footer class="home-footer"><span>SKILL ARENA <i>·</i> DOMINÓ</span><span>Feito para jogar junto.</span></footer>
+  <footer class="home-footer"><span>SKILL ARENA <i>·</i> DOMINÓ</span><a href="/privacidade.html">Privacidade</a></footer>
 </main>
 
 <div id="login-screen" class="screen">
@@ -85,6 +85,11 @@
     <button type="button" class="back-home" onclick="goHome()">← Voltar ao início</button>
     <h1 id="authTitle">Jogar online</h1>
     <p id="authPurpose">Entre para jogar X1 ou em duplas.</p>
+    <div id="googleLogin" hidden>
+      <div id="googleButton"></div>
+      <small>Primeiro acesso com Google? Você receberá um apelido automático. Contas com senha continuam separadas. <a href="/privacidade.html">Privacidade</a></small>
+      <div>ou use seu apelido</div>
+    </div>
     <label for="username">Apelido público</label>
     <input id="username" name="username" required autocomplete="username" minlength="3" maxlength="24" placeholder="Seu apelido">
     <label for="password">Senha</label>
@@ -235,6 +240,6 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script src="/pwa.js"></script>
-<script src="/app.js?v=arena-22"></script>
+<script src="/app.js?v=arena-23"></script>
 </body>
 </html>

@@ -139,4 +139,4 @@ async function authenticate(socket,next) {
     next()
   } catch { next(new Error('Multiplayer indisponível. Tente novamente.')) }
 }
-module.exports = { routes, authenticate, requirePlayer }
+module.exports = { routes, authenticate, requirePlayer, ensureAccounts: init }

@@ -14,7 +14,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="/styles.css?v=arena-23">
+  <link rel="stylesheet" href="/styles.css?v=arena-24">
 </head>
 <body>
 
@@ -226,9 +226,14 @@
       if (now - Number(sessionStorage.getItem(key)) < 1800000) return
       sessionStorage.setItem(key, String(now))
     } catch {}
+    let browser
+    try {
+      browser = localStorage.getItem('arena-browser') || crypto.randomUUID()
+      localStorage.setItem('arena-browser', browser)
+    } catch { browser = undefined }
     fetch('/api/visits', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source }), keepalive: true
+      body: JSON.stringify({ source, browser }), keepalive: true
     }).then(response => {
       if (!response.ok) throw new Error()
     }).catch(() => {
@@ -241,6 +246,6 @@
 <script src="/socket.io/socket.io.js"></script>
 <script src="/vendor/gsap.min.js"></script>
 <script src="/pwa.js"></script>
-<script src="/app.js?v=arena-23"></script>
+<script src="/app.js?v=arena-24"></script>
 </body>
 </html>

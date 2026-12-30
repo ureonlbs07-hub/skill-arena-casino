@@ -55,6 +55,12 @@
     .btn-blue { background: #007bff; color: white; }
     
     .dashboard { max-width: 1200px; margin: 0 auto; }
+    .activity {width:100%;border-collapse:collapse;margin:16px 0;background:#ffffff09;font-variant-numeric:tabular-nums}
+    .activity th,.activity td {padding:12px 8px;text-align:right;border-bottom:1px solid #ffffff22}
+    .activity th:first-child {text-align:left}
+    .activity thead,.activity tbody tr:last-child {color:#ffd700}
+    #activityTitle ~ p {font-size:.9rem;line-height:1.5;color:#ccc;margin:6px 0}
+    @media(max-width:480px){.activity {font-size:13px}.activity th,.activity td {padding:10px 3px}}
     .stats-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
@@ -221,6 +227,24 @@
       </div>
     </div>
     
+    <section aria-labelledby="activityTitle" style="margin:24px 0">
+      <h2 id="activityTitle">Visitantes, cadastros e partidas iniciadas</h2>
+      <table class="activity">
+        <thead><tr><th>Indicador</th><th>Hoje</th><th>Acumulado</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Visitantes únicos</th><td data-count="visitorsToday">—</td><td data-count="visitors">—</td></tr>
+          <tr><th scope="row">Contas criadas</th><td data-count="accountsToday">—</td><td data-count="accounts">—</td></tr>
+          <tr><th scope="row">↳ Google</th><td data-count="googleAccountsToday">—</td><td data-count="googleAccounts">—</td></tr>
+          <tr><th scope="row">↳ Apelido e senha</th><td data-count="passwordAccountsToday">—</td><td data-count="passwordAccounts">—</td></tr>
+          <tr><th scope="row">Demo · máquina</th><td data-count="soloToday">—</td><td data-count="solo">—</td></tr>
+          <tr><th scope="row">X1</th><td data-count="x1Today">—</td><td data-count="x1">—</td></tr>
+          <tr><th scope="row">Duplas</th><td data-count="duplasToday">—</td><td data-count="duplas">—</td></tr>
+          <tr><th scope="row">Total de partidas</th><td data-count="gamesToday">—</td><td data-count="games">—</td></tr>
+        </tbody>
+      </table>
+      <p>Horário de Brasília. Cada conta entra no dia do cadastro. Novos logins não contam. Cada navegador com armazenamento local conta uma vez por período. Uma pessoa pode usar vários dispositivos.</p>
+      <p>Visitantes e demos conectadas desde a versão 24. X1 e duplas incluem o histórico disponível, mesmo se a partida foi interrompida. Salas que não começaram ficam de fora.</p>
+    </section>
     <section aria-labelledby="visitsTitle" style="margin:24px 0">
       <h2 id="visitsTitle">Acessos ao jogo</h2>
       <p style="margin:8px 0 16px">Aberturas por aba e origem a cada 30 minutos. Horário de Brasília.</p>

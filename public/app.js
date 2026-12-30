@@ -189,6 +189,12 @@ function startSoloGame() {
   byId('passBtn').classList.add('hidden')
   setSoloTurn(soloTurnPlayer)
   animateHandDeal(0, hand.length)
+  if (window.crypto?.randomUUID) {
+    fetch('/api/solo-start', {
+      method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true,
+      body:JSON.stringify({roundId:window.crypto.randomUUID()})
+    }).catch(()=>{}) // A demo continua funcionando offline.
+  }
   if (soloTurnPlayer === 'solo-machine') window.setTimeout(() => runSoloMachineTurn(soloRoundToken), 550)
 }
 

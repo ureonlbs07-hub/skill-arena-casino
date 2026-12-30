@@ -1,10 +1,10 @@
-const CACHE_NAME = 'skill-arena-pwa-v21'
+const CACHE_NAME = 'skill-arena-pwa-v22'
 const APP_SHELL = [
   '/',
   '/index.html',
   '/admin.html',
-  '/styles.css?v=arena-21',
-  '/app.js?v=arena-21',
+  '/styles.css?v=arena-22',
+  '/app.js?v=arena-22',
   '/pwa.js',
   '/manifest.json',
   '/icons/icon-192.png',

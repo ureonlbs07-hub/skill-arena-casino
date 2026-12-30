@@ -268,7 +268,10 @@ async function runSoloMachineTurn(token) {
     moves = soloMoves(soloBotHand)
   }
   if (!soloGame || token !== soloRoundToken) return
-  if (!moves.length) return finishSoloBlocked()
+  if (!moves.length) {
+    if (soloMoves(hand).length) return setSoloTurn('solo-human')
+    return finishSoloBlocked()
+  }
   moves.sort((first, second) => {
     const firstValue = first.tile[0] + first.tile[1] + Math.random() * 0.2
     const secondValue = second.tile[0] + second.tile[1] + Math.random() * 0.2
@@ -1248,7 +1251,7 @@ function buyTile() {
   if (!myTurn) return
   if (window.gsap && !prefersReducedMotion()) gsap.fromTo(byId('buyDeckButton'), { x: 0 }, { x: 3, yoyo: true, repeat: 5, duration: 0.045, clearProps: 'x' })
   if (soloGame) {
-    if (!soloStock.length) return
+    if (!soloStock.length || soloMoves(hand).length) return
     hand.push(soloStock.pop())
     deck = soloStock.length
     byId('handHint').textContent = 'Sua vez · toque numa peça que encaixe'
